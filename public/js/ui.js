@@ -382,11 +382,12 @@ function loadViewingHistory() {
         }
         
         // 为防止XSS，使用encodeURIComponent编码URL
-        const safeURL = encodeURIComponent(item.url);
+        const safeURL = encodeURIComponent(item.url).replace(/'/g, '%27');
+        const titleParam = encodeURIComponent(item.title).replace(/'/g, '%27');
         
         // 构建历史记录项HTML，添加删除按钮，需要放在position:relative的容器中
         return `
-            <div class="history-item cursor-pointer relative group" onclick="playFromHistory('${item.url}', '${safeTitle}', ${item.episodeIndex || 0}, ${item.playbackPosition || 0})">
+            <div class="history-item cursor-pointer relative group" onclick="playFromHistory(decodeURIComponent('${safeURL}'), decodeURIComponent('${titleParam}'), ${Number(item.episodeIndex) || 0}, ${Number(item.playbackPosition) || 0})">
                 <button onclick="event.stopPropagation(); deleteHistoryItem('${safeURL}')" 
                         class="absolute right-2 top-2 opacity-0 group-hover:opacity-100 transition-opacity duration-200 text-gray-400 hover:text-red-400 p-1 rounded-full hover:bg-gray-800 z-10"
                         title="删除记录">
@@ -489,24 +490,16 @@ function playFromHistory(url, title, episodeIndex, playbackPosition = 0) {
             localStorage.setItem('currentEpisodes', JSON.stringify(episodesList));
             console.log(`已将剧集列表保存到localStorage，共 ${episodesList.length} 集`);
         }
-        // 构造带播放进度参数的URL
-        const positionParam = playbackPosition > 10 ? `&position=${Math.floor(playbackPosition)}` : '';
-        
-        if (url.includes('?')) {
-            // URL已有参数，添加索引和位置参数
-            const playUrl = new URL(url);
-            if (!playUrl.searchParams.has('index') && episodeIndex > 0) {
-                playUrl.searchParams.set('index', episodeIndex);
-            }
-            if (playbackPosition > 10) {
-                playUrl.searchParams.set('position', Math.floor(playbackPosition).toString());
-            }
-            showVideoPlayer(playUrl.toString());
-        } else {
-            // 原始URL，构造player页面链接
-            const playerUrl = `player.html?url=${encodeURIComponent(url)}&title=${encodeURIComponent(title)}&index=${episodeIndex}${positionParam}`;
-            showVideoPlayer(playerUrl);
-        }
+        // Resolve old relative player links locally. A media URL with a query
+        // string (e.g. a signed MP4) is still a media URL, not a player page.
+        const saved = new URL(url, location.href);
+        const isPlayer = saved.pathname.endsWith('/player.html') && saved.searchParams.has('url');
+        const params = isPlayer ? saved.searchParams : new URLSearchParams({url});
+        params.set('title', title);
+        params.set('index', episodeIndex);
+        if (playbackPosition > 0) params.set('position', Math.floor(playbackPosition));
+        else params.delete('position');
+        showVideoPlayer('player.html?' + params);
     } catch (e) {
         console.error('从历史记录播放失败:', e);
         // 回退到原始简单URL

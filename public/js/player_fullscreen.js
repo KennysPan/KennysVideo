@@ -8,7 +8,7 @@ function setupPlayerFullscreen(player) {
     // DPlayer only installs its inactivity timer on desktop; enable it for
     // Android fullscreen as well. Touching the controller starts a new timer.
     const restartAutoHide = () => {
-        if (android && active) player.controller.setAutoHide?.();
+        if (android && active && !player.touchControls) player.controller.setAutoHide?.();
     };
     if (android) {
         player.container.addEventListener('click', restartAutoHide);
@@ -55,7 +55,7 @@ function setupPlayerFullscreen(player) {
     player.fullScreen.cancel = () => setFullscreen(false);
 
     const onKeyDown = event => {
-        if (event.key === 'Escape' && active) {
+        if (event.key === 'Escape' && active && !document.querySelector('dialog[open]')) {
             event.preventDefault();
             setFullscreen(false);
         }
@@ -66,7 +66,7 @@ function setupPlayerFullscreen(player) {
     player.on('destroy', () => {
         document.removeEventListener('keydown', onKeyDown);
         document.removeEventListener('kennysvideo-android-back', onAndroidBack);
-        // Changing episodes replaces DPlayer; release its fullscreen state too.
+        // Only final teardown leaves the native window's fullscreen mode.
         document.body.classList.remove('dplayer-custom-fullscreen-mode');
         invoke('set_player_fullscreen', { fullscreen: false }).catch(console.error);
     });

@@ -9,6 +9,10 @@ if (window.KENNYS_PLATFORM === 'android') {
             if (dialog.dispatchEvent(new Event('cancel', {cancelable:true}))) dialog.close();
             return true;
         }
+        if (document.querySelector('#playerContainer.controls-locked') && typeof toggleControlsLock === 'function') {
+            toggleControlsLock();
+            return true;
+        }
         if (document.body.classList.contains('dplayer-custom-fullscreen-mode')) {
             document.dispatchEvent(new Event('kennysvideo-android-back'));
             return true;

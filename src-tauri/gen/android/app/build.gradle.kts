@@ -40,6 +40,13 @@ android {
     }
     buildTypes {
         getByName("debug") {
+            // A local preview can coexist with the signed app and its viewing history.
+            if (System.getenv("KENNYS_ANDROID_PREVIEW") == "true") {
+                applicationIdSuffix = ".preview"
+                versionNameSuffix = "-preview"
+                resValue("string", "app_name", "KennysVideo 体验版")
+                resValue("string", "main_activity_title", "KennysVideo 体验版")
+            }
             manifestPlaceholders["usesCleartextTraffic"] = "true"
             isDebuggable = true
             isJniDebuggable = System.getenv("KENNYS_ANDROID_KEEP_SYMBOLS") == "true"

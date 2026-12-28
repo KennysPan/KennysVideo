@@ -22,10 +22,11 @@
     <script defer src="js/sponsorship.js"></script>
     <link rel="stylesheet" href="css/bug_report.css">
     <link rel="stylesheet" href="css/theme.css">
+    <link rel="stylesheet" href="css/player_controls.css">
 </head>
 <body class="player-page">
     <header class="bg-[#111] p-4 flex items-center border-b border-[#333] gap-2 player-header">
-        <a href="#" id="goBack" onclick="goBack(event)" class="px-4 py-2 bg-[#222] hover:bg-[#333] border border-[#333] rounded-lg transition-colors flex items-center min-w-0 home-btn">
+        <a href="#" id="goBack" aria-label="返回上一页" onclick="goBack(event)" class="px-4 py-2 bg-[#222] hover:bg-[#333] border border-[#333] rounded-lg transition-colors flex items-center min-w-0 home-btn">
             <svg class="w-5 h-5 mr-1" viewBox="0 0 24 24" fill="#ffffff" xmlns="http://www.w3.org/2000/svg">
                 <path d="M5.25 11h15a1.5 1.5 0 1 1 0 3H5.25a1.5 1.5 0 0 1 0-3z"/>
                 <path d="M5.55 12 11.3 17.3a1.5 1.5 0 1 1-2.12 2.12L3 12l6.18-6.18a1.5 1.5 0 1 1 2.12 2.12L5.55 12z"/>
@@ -70,19 +71,27 @@
         <div id="playerContainer" class="player-container">
             <div class="relative">
                 <div id="player"></div>
-                <div class="loading-container" id="loading">
+                <div class="loading-container" id="loading" role="status" aria-label="正在加载视频">
                     <div class="loading-spinner"></div>
+                    <span id="loadingMessage"></span>
                 </div>
-                <div class="error-container" id="error">
-                    <div class="error-icon">⚠️</div>
+                <div class="error-container" id="error" role="alert">
                     <div id="error-message">视频加载失败</div>
-                    <div style="margin-top: 10px; font-size: 14px; color: #aaa;">请尝试其他视频源或稍后重试</div>
+                    <div class="player-error-actions">
+                        <button id="retryPlayback" type="button">重新加载</button>
+                        <button type="button" onclick="if (dp?.fullScreen.isFullScreen()) dp.fullScreen.cancel(); else document.getElementById('goBack').click()">返回</button>
+                    </div>
                 </div>
             </div>
         </div>
 
+        <div class="single-video-info">
+            <h2><span id="singleVideoTitle">正片</span><small id="singleVideoSize"></small></h2>
+            <span id="singleVideoSource"></span>
+        </div>
+
         <!-- 集数导航 -->
-        <div class="player-container">
+        <div class="player-container episode-nav">
             <div class="flex justify-between items-center my-4">
                 <button onclick="playPreviousEpisode()" id="prevButton" class="px-4 py-2 bg-[#222] hover:bg-[#333] border border-[#333] rounded-lg transition-colors">
                     <svg class="w-5 h-5 inline-block" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -101,22 +110,25 @@
         </div>
 
         <!-- 添加自动播放开关和排序按钮 -->
-        <div class="player-container mb-2">
+        <div class="player-container mb-2 episode-options">
             <div class="flex flex-wrap justify-end items-center gap-2">
                 <!-- 自动连播开关 - 分组到左边 -->
-                <div class="flex items-center gap-1 flex-shrink-0 mr-auto">
-                    <span class="text-gray-400 text-sm whitespace-nowrap">自动连播</span>
+                <div class="flex items-center gap-1 flex-shrink-0 mr-auto episode-autoplay">
+                    <label for="autoplayToggle" class="text-gray-400 text-sm whitespace-nowrap">自动连播</label>
                     <label class="switch">
-                        <input type="checkbox" id="autoplayToggle">
+                        <input type="checkbox" id="autoplayToggle" role="switch">
                         <span class="slider"></span>
                     </label>
                 </div>
                 
                 <!-- 把各种功能按钮放在右侧 - 在小屏幕上各自占一行 -->
                 <div class="flex flex-wrap justify-end gap-2">
+                    <button class="player-help-button" type="button" onclick="dp?.openPanel('help')" aria-label="播放操作说明" title="播放操作说明">
+                        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4.6 2.5C12.5 12.2 12 13 12 14m0 2v2"/></svg>
+                    </button>
                     <button onclick="openBugReport()" class="px-3 py-1 bg-[#222] hover:bg-[#333] border border-[#333] rounded-lg">反馈 BUG</button>
                     <!-- 倒序排列按钮 -->
-                    <button onclick="toggleEpisodeOrder()" class="px-3 py-1 bg-[#222] hover:bg-[#333] border border-[#333] rounded-lg transition-colors flex items-center space-x-1 flex-shrink-0">
+                    <button onclick="toggleEpisodeOrder()" class="episode-order px-3 py-1 bg-[#222] hover:bg-[#333] border border-[#333] rounded-lg transition-colors flex items-center space-x-1 flex-shrink-0">
                         <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" id="orderIcon" viewBox="0 0 20 20" fill="currentColor">
                             <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm1-11a1 1 0 10-2 0v3.586L7.707 9.293a1 1 0 00-1.414 1.414l3 3a1 1 0 001.414 0l3-3a1 1 0 00-1.414-1.414L11 10.586V7z" clip-rule="evenodd" />
                         </svg>
@@ -131,7 +143,7 @@
                     </button>
                     
                     <!-- 锁定控制按钮 - 始终显示在最右侧 -->
-                    <button id="lockToggle" onclick="toggleControlsLock()" title="锁定控制" 
+                    <button id="lockToggle" onclick="toggleControlsLock()" title="锁定控制" aria-label="锁定控制" aria-pressed="false"
                             class="px-2 py-1 bg-[#222] hover:bg-[#333] border border-[#333] text-white rounded-lg transition flex-shrink-0">
                         <svg id="lockIcon" class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <!-- 默认状态：未锁图标 -->
@@ -144,7 +156,7 @@
         </div>
 
         <!-- 集数网格 -->
-        <div class="player-container">
+        <div class="player-container episode-list-container">
             <div class="episode-grid" id="episodesGrid">
                 <div class="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-6 lg:grid-cols-8 gap-2" id="episodesList">
                     <!-- 集数将在这里动态加载 -->
@@ -153,14 +165,6 @@
             </div>
         </div>
     </main>
-
-    <!-- 添加快捷键提示元素 -->
-    <div class="shortcut-hint" id="shortcutHint">
-        <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24" id="shortcutIcon">
-            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path>
-        </svg>
-        <span id="shortcutText"></span>
-    </div>
 
     <!-- 页脚区域 -->
     <footer class="footer mt-2 py-6 border-t border-[#333] bg-[#0a0a0a]">
@@ -239,6 +243,7 @@
     <script src="js/player_navigation.js"></script>
     <script src="js/player_fullscreen.js"></script>
     <script src="js/player_interactions.js"></script>
+    <script src="js/player_controls.js"></script>
     <script src="js/playback_source.js"></script>
     <script src="js/player_dplayer_handler.js"></script>
     <script src="js/player_core_logic.js"></script>

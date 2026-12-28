@@ -1,7 +1,9 @@
-// Checks the compiled preview's embedded UI. Does not send feedback or start video playback.
+// Exercise the preview's embedded player with the same local fixture as the Android test.
+// The player never requests a real video and the feedback dialog is closed without sending.
 const { chromium } = require('playwright');
 const { spawn } = require('node:child_process');
 const net = require('node:net');
+const fs = require('node:fs');
 const path = require('node:path');
 const assert = require('node:assert/strict');
 (async () => {
@@ -10,10 +12,13 @@ const assert = require('node:assert/strict');
     await new Promise(resolve => socket.listen(0, '127.0.0.1', resolve));
     const port = socket.address().port;
     await new Promise(resolve => socket.close(resolve));
-    const instance = spawn(path.join(root, 'src-tauri/target/x86_64-pc-windows-msvc/release/app.exe'), [], {
+    const exe = process.argv[2] ? path.resolve(process.argv[2]) :
+        path.join(root, 'src-tauri/target/x86_64-pc-windows-msvc/release/app.exe');
+    assert(fs.existsSync(path.join(root, 'dist-android/fixture.m3u8')), 'Generate the local fixture as in playerExperience.cjs');
+    const instance = spawn(exe, [], {
         windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env,
-            WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
-            WEBVIEW2_USER_DATA_FOLDER: path.join(root, 'src-tauri/target/qa-preview-profile')
+            WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port} --mute-audio`,
+            WEBVIEW2_USER_DATA_FOLDER: path.join(root, 'src-tauri/target/qa-player-preview-profile')
         }
     });
     let log = '';
@@ -30,23 +35,52 @@ const assert = require('node:assert/strict');
         }
         assert(ready, 'Preview WebView2 debugging endpoint unavailable');
         browser = await chromium.connectOverCDP(endpoint);
-        const page = browser.contexts()[0].pages().find(p => p.url().includes('tauri.localhost'));
+        let page;
+        for (let attempt = 0; attempt < 50 && !page; attempt++) {
+            page = browser.contexts()[0].pages().find(p => p.url().includes('tauri.localhost'));
+            if (!page) await new Promise(resolve => setTimeout(resolve, 150));
+        }
         assert(page, 'Expected real Tauri document');
-        await page.waitForFunction(() => typeof openBugReport === 'function' && typeof initSourceCatalog === 'function');
+        page.setDefaultTimeout(10000);
+        await page.waitForFunction(() => typeof openBugReport === 'function' && document.readyState === 'complete');
+        if (await page.locator('#acceptDisclaimerBtn').isVisible()) {
+            await page.locator('#acceptDisclaimerBtn').click();
+            await page.locator('#sponsorshipDialog .sponsorship-close').click();
+        }
         await page.locator('[data-page="settings"]').click();
         await page.locator('#page-settings').waitFor({ state: 'visible' });
         await page.getByRole('button', { name: '反馈 BUG', exact: true }).click();
         assert(await page.getByRole('button', { name: '发送报告', exact: true }).isEnabled());
-        await page.screenshot({ path: path.join(root, 'dist-windows/KennysVideo-preview-native-feedback.png') });
         await page.locator('#bugReportDialog [data-dismiss]').click();
-        await page.locator('[data-page="sources"]').click();
-        await page.locator('#page-sources').waitFor({ state: 'visible' });
-        assert(await page.locator('#page-sources select').count() >= 2);
-        const origin = new URL(page.url()).origin;
-        await page.goto(origin + '/player.html?url=https%3A%2F%2Fexample.invalid%2Fpreview.m3u8&title=Preview');
-        await page.locator('#playerAdNotice[open]').waitFor();
-        await page.screenshot({ path: path.join(root, 'dist-windows/KennysVideo-preview-native-ad-notice.png') });
-        console.log('PASS compiled preview: real Tauri WebView2, settings feedback ready, source catalog entry, watch-before-ad dialog; no feedback sent and no video started');
+        assert.equal(await page.locator('[data-page="sources"]').count(), 0);
+        const fixture = 'https://watch.test';
+        await page.route(fixture + '/**', route => {
+            const name = new URL(route.request().url()).pathname.slice(1);
+            if (!/^fixture(?:\d+\.ts|\.m3u8)$/.test(name)) return route.abort();
+            return route.fulfill({
+                headers: {'Access-Control-Allow-Origin': '*'},
+                contentType: name.endsWith('.ts') ? 'video/mp2t' : 'application/vnd.apple.mpegurl',
+                path: path.join(root, 'dist-android', name)
+            });
+        });
+        const episodes = [fixture + '/fixture.m3u8?ep=0', fixture + '/fixture.m3u8?ep=1'];
+        const params = new URLSearchParams({title:'本地播放器测试', url:episodes[0], episodes:JSON.stringify(episodes)});
+        await page.goto(new URL('player.html?' + params, page.url()).href);
+        await page.locator('#playerAdNotice[open] button').click();
+        await page.waitForFunction(() => mediaReady && dp.video.currentTime > 0);
+        await page.evaluate(() => { dp.pause(); dp.seek(5); });
+        await page.waitForFunction(() => dp.video.paused && !dp.video.seeking && Math.abs(dp.video.currentTime - 5) < .5);
+        await page.keyboard.press('ArrowRight');
+        await page.waitForFunction(() => Math.abs(dp.video.currentTime - 10) < .5);
+        await page.keyboard.press('m');
+        assert(await page.evaluate(() => dp.video.muted));
+        assert.equal(await page.locator('.player-desktop-action').filter({hasText:'选集'}).count(), 1);
+        await page.evaluate(() => { dp.speed(1.25); dp.openPanel('episodes'); });
+        await page.locator('.playback-episodes button').nth(1).click();
+        await page.waitForFunction(() => currentEpisodeIndex === 1 && mediaReady && dp.video.currentTime > 0);
+        assert(await page.evaluate(() => dp.video.playbackRate === 1.25 && dp.video.muted));
+        await page.screenshot({ path: path.join(root, 'dist-windows/KennysVideo-player-preview-native.png') });
+        console.log('PASS compiled Windows preview: isolated WebView2, feedback dialog, local HLS, seek, mute, episode switch and speed.');
     } finally {
         if (browser) await browser.close().catch(() => {});
         instance.kill();

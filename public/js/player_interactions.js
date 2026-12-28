@@ -1,150 +1,233 @@
-// Shared player input. Android adjusts the real media stream and this window's brightness.
+// Gesture recognition is scoped to the video surface, never the timeline or buttons.
 function setupPlayerInteractions(player) {
     const android = window.KENNYS_PLATFORM === 'android';
     const invoke = window.__TAURI_INTERNALS__?.invoke || window.__TAURI__?.core?.invoke;
-    const surface = player.container.querySelector('.dplayer-video-wrap');
+    const root = player.container;
+    const surface = root.querySelector('.dplayer-video-wrap');
     const video = player.video;
-    if (android && invoke) invoke('get_player_controls').then(settings => {
-        if (!settings.volume_fixed && !destroyed) player.volume(1, true, true);
-    }).catch(() => {});
     const locked = () => !!document.querySelector('#playerContainer.controls-locked');
     const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
     const feedback = document.createElement('div');
     feedback.className = 'player-input-feedback';
     feedback.hidden = true;
     feedback.setAttribute('role', 'status');
-    player.container.append(feedback);
+    const label = document.createElement('span');
+    const meter = document.createElement('span');
+    meter.className = 'player-feedback-meter';
+    feedback.append(label, meter);
+    root.append(feedback);
     let hideTimer, destroyed = false;
-    function show(message) {
+    function show(message, fraction) {
         if (destroyed) return;
         clearTimeout(hideTimer);
-        feedback.textContent = message;
+        label.textContent = message;
+        meter.hidden = !Number.isFinite(fraction);
+        if (!meter.hidden) meter.style.setProperty('--fraction', clamp(fraction, 0, 1));
         feedback.hidden = false;
         hideTimer = setTimeout(() => { feedback.hidden = true; }, 1000);
     }
+    player.showFeedback = show;
     function seekable() { return Number.isFinite(video.duration) && video.duration > 0; }
-    function time(value) {
-        const seconds = Math.max(0, Math.floor(value));
-        return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+    function seekTo(time, origin, preview = false) {
+        if (!seekable()) { show('当前视频暂不支持快进快退'); return null; }
+        const target = clamp(time, 0, Math.max(0, video.duration - 0.1));
+        const delta = Math.round(target - origin);
+        const clock = typeof formatTime === 'function' ? formatTime : value => Math.floor(value) + ' 秒';
+        show((delta >= 0 ? '快进 ' : '后退 ') + Math.abs(delta) + ' 秒 · ' +
+            clock(target) + ' / ' + clock(video.duration), target / video.duration);
+        if (!preview) player.seek(target);
+        return target;
     }
-    const ignoredKeys = target => target?.closest('input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"],[role="slider"],dialog[open]');
-    const keydown = event => {
-        if (android || locked() || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || ignoredKeys(event.target) || document.querySelector('dialog[open]')) return;
-        if (!['ArrowLeft','ArrowRight','ArrowUp','ArrowDown',' '].includes(event.key)) return;
-        if (event.key === ' ' && event.target?.closest('button,a,[role="button"]')) return;
+    const ignored = 'input,textarea,select,[contenteditable]:not([contenteditable="false"]),[role="textbox"],[role="slider"]';
+    function keydown(event) {
+        if (android || locked() || event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey ||
+            event.shiftKey || event.isComposing || event.target?.closest?.(ignored) || document.querySelector('dialog[open]')) return;
+        const key = event.key.toLowerCase();
+        if (!['arrowleft','arrowright','arrowup','arrowdown',' ','k','j','l','f','m'].includes(key)) return;
+        if (key === ' ' && event.target?.closest('button,a,[role="button"]')) return;
         event.preventDefault();
-        if (event.key === ' ') { player.toggle(); return; }
-        if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
-            if (!seekable()) { show('当前视频暂不支持快进快退'); return; }
-            const delta = event.key === 'ArrowRight' ? 5 : -5;
-            const target = clamp(video.currentTime + delta, 0, Math.max(0, video.duration - 0.1));
-            player.seek(target);
-            show(`${delta > 0 ? '快进' : '后退'} 5 秒 · ${time(target)} / ${time(video.duration)}`);
-        } else {
-            const value = clamp((video.muted ? 0 : video.volume) + (event.key === 'ArrowUp' ? 0.05 : -0.05), 0, 1);
-            player.volume(value, true, true);
-            show(`音量 ${Math.round(value * 100)}%`);
+        if ([' ', 'k', 'm', 'f'].includes(key) && event.repeat) return;
+        if (key === ' ' || key === 'k') { player.toggle(); return; }
+        if (key === 'f') { player.fullScreen.toggle(); return; }
+        if (key === 'm') {
+            video.muted = !video.muted;
+            player.switchVolumeIcon?.();
+            show(video.muted ? '已静音' : '已取消静音');
+            return;
         }
-    };
+        const delta = {arrowright: 5, arrowleft: -5, j: -10, l: 10}[key];
+        if (delta) {
+            seekTo(video.currentTime + delta, video.currentTime);
+        } else {
+            const value = clamp((video.muted ? 0 : video.volume) + (key === 'arrowup' ? 0.05 : -0.05), 0, 1);
+            player.volume(value, true, true);
+            show('音量 ' + Math.round(value * 100) + '%', value);
+        }
+    }
     document.addEventListener('keydown', keydown);
 
-    let gesture = null, suppressClickUntil = 0, queue = [], sending = false;
-    async function flush() {
-        if (sending) return;
-        sending = true;
-        while (queue.length && !destroyed) {
-            const job = queue.shift();
-            try {
-                const result = await invoke('set_player_control', job);
-                if (gesture?.kind === job.control) show(`${job.control === 'brightness' ? '亮度' : '音量'} ${Math.round(result.value * 100)}%`);
-            } catch { show('调节失败，请稍后重试'); queue = []; }
-        }
-        sending = false;
+    let gesture = null, suppressClickUntil = 0, controlGeneration = 0;
+    let tapTimer, firstTap;
+    let webBrightness = 0.7;
+    // Serialize reads with writes so rapid swipes start at the preceding final
+    // value. Collapse pending moves instead of flooding the Android bridge.
+    let controlsQueue = Promise.resolve();
+    function verticalHint(state, value) {
+        if (state.cancelled || state.generation !== controlGeneration || (gesture && gesture !== state)) return;
+        show((state.kind === 'brightness' ? '亮度 ' : '音量 ') + Math.round(value * 100) + '%', value);
     }
-    function enqueue(control, value) {
-        queue = queue.filter(job => job.control !== control);
-        queue.push({control, value});
-        flush();
+    function adjust(state) {
+        if (state.pending) return;
+        state.pending = true;
+        controlsQueue = controlsQueue.then(async () => {
+            if (destroyed || state.cancelled || state.generation !== controlGeneration) return;
+            if (!state.settings) {
+                state.settings = invoke ? await invoke('get_player_controls') : {brightness:webBrightness, volume_fixed:true};
+                if (state.settings.volume_fixed) state.settings.volume = video.muted ? 0 : video.volume;
+            }
+            if (destroyed || state.cancelled || state.generation !== controlGeneration) return;
+            const control = state.kind;
+            const value = clamp(state.settings[control] + state.delta, control === 'brightness' ? 0.02 : 0, 1);
+            state.pending = false;
+            verticalHint(state, value);
+            if (control === 'volume' && state.settings.volume_fixed) {
+                player.volume(value, true, true);
+            } else if (invoke) {
+                if (control === 'volume' && (video.muted || video.volume !== 1)) player.volume(1, true, true);
+                const result = await invoke('set_player_control', {control, value});
+                if (!state.pending && Number.isFinite(result?.value)) verticalHint(state, result.value);
+            } else {
+                // A browser can change only the video image, not system brightness.
+                webBrightness = value;
+                video.style.filter = 'brightness(' + (value / 0.7) + ')';
+            }
+        }).catch(() => {
+            state.pending = false;
+            if (!destroyed && !state.cancelled && state.generation === controlGeneration) show('调节失败，请稍后重试');
+        });
     }
-    function applyVertical(state) {
-        if (destroyed || (gesture !== state && !state.commitOnRead) || !state.settings || !state.kind || state.kind === 'seek') return;
-        const value = clamp(state.settings[state.kind] + state.delta, state.kind === 'brightness' ? 0.02 : 0, 1);
-        if (state.kind === 'volume' && state.settings.volume_fixed) {
-            player.volume(value, true, true);
-        } else if (invoke) {
-            if (state.kind === 'volume') { video.muted = false; player.volume(1, true, true); }
-            enqueue(state.kind, value);
+    if (android && invoke) {
+        controlsQueue = invoke('get_player_controls').then(settings => {
+            if (!settings.volume_fixed && !destroyed) player.volume(1, true, true);
+        }).catch(() => {});
+    }
+    function cancelTap() {
+        clearTimeout(tapTimer);
+        firstTap = null;
+    }
+    function cancelGesture() {
+        controlGeneration++;
+        if (gesture) gesture.cancelled = true;
+        gesture = null;
+        cancelTap();
+        root.dispatchEvent(new Event('player-gesture-start'));
+        feedback.hidden = true;
+    }
+    function tap(state) {
+        const ui = player.touchControls;
+        if (!ui) return;
+        if (locked()) { ui.reveal(); return; }
+        const ratio = (state.x - state.rect.left) / Math.max(1, state.rect.width);
+        const zone = ratio < 0.35 ? -1 : ratio > 0.65 ? 1 : 0;
+        if (firstTap && firstTap.zone === zone && Math.hypot(firstTap.x - state.x, firstTap.y - state.y) < 64) {
+            cancelTap();
+            if (zone === 0) player.toggle();
+            else seekTo(video.currentTime + zone * 10, video.currentTime);
+            return;
         }
-        show(`${state.kind === 'brightness' ? '亮度' : '音量'} ${Math.round(value * 100)}%`);
+        cancelTap();
+        firstTap = {x:state.x, y:state.y, zone};
+        tapTimer = setTimeout(() => { firstTap = null; ui.toggle(); }, 260);
     }
     const interactive = target => target?.closest('button,a,input,select,textarea,.dplayer-controller,.dplayer-setting,.dplayer-contextmenu,.dplayer-bar-wrap');
     const start = event => {
-        gesture = null;
-        if (!android || locked() || event.touches.length !== 1 || interactive(event.target)) return;
+        if (event.touches.length !== 1 || interactive(event.target)) { cancelGesture(); return; }
         const touch = event.touches[0], rect = surface.getBoundingClientRect();
-        const state = {id:touch.identifier, x:touch.clientX, y:touch.clientY, rect, startTime:video.currentTime, side:touch.clientX < rect.left + rect.width / 2 ? 'brightness' : 'volume', kind:null, delta:0};
-        gesture = state;
-        if (invoke) invoke('get_player_controls').then(settings => {
-            if (gesture !== state && !state.commitOnRead) return;
-            state.settings = settings;
-            if (settings.volume_fixed) state.settings.volume = video.muted ? 0 : video.volume;
-            applyVertical(state);
-        }).catch(() => { if (gesture === state) { state.failed = true; if (state.kind && state.kind !== 'seek') show('无法读取亮度或音量'); } });
+        gesture = {generation:controlGeneration, id:touch.identifier, x:touch.clientX, y:touch.clientY, rect, startTime:video.currentTime,
+            started:Date.now(), side:touch.clientX < rect.left + rect.width / 2 ? 'brightness' : 'volume', kind:null};
     };
-    const move = event => {
-        const state = gesture;
-        if (!state) return;
-        if (event.touches.length !== 1 || locked()) { gesture = null; return; }
-        const touch = [...event.touches].find(t => t.identifier === state.id);
-        if (!touch) return;
+    function updateGesture(state, touch) {
+        if (touch.clientX === state.lastX && touch.clientY === state.lastY) return;
+        state.lastX = touch.clientX;
+        state.lastY = touch.clientY;
         const dx = touch.clientX - state.x, dy = touch.clientY - state.y;
         if (!state.kind) {
-            if (Math.max(Math.abs(dx), Math.abs(dy)) < 12) return;
+            if (Math.hypot(dx, dy) < 12) return;
+            state.moved = true;
+            cancelTap();
+            if (locked()) return;
             if (Math.abs(dx) > Math.abs(dy) * 1.15) state.kind = 'seek';
             else if (Math.abs(dy) > Math.abs(dx) * 1.15) state.kind = state.side;
             else return;
-            player.container.dispatchEvent(new Event('player-gesture-start'));
+            root.dispatchEvent(new Event('player-gesture-start'));
         }
-        event.preventDefault(); event.stopImmediatePropagation();
         if (state.kind === 'seek') {
-            if (!seekable()) { state.target = null; show('当前视频暂不支持快进快退'); return; }
-            const delta = dx / Math.max(1, state.rect.width) * 120;
-            state.target = clamp(state.startTime + delta, 0, Math.max(0, video.duration - 0.1));
-            const change = Math.round(state.target - state.startTime);
-            show(`${change >= 0 ? '快进' : '后退'} ${Math.abs(change)} 秒 · ${time(state.target)} / ${time(video.duration)}`);
+            state.target = seekTo(state.startTime + dx / Math.max(1, state.rect.width) * 120, state.startTime, true);
         } else {
             state.delta = -dy / Math.max(1, state.rect.height) * 1.2;
-            if (state.failed) show('无法读取亮度或音量'); else applyVertical(state);
+            adjust(state);
         }
+    }
+    const move = event => {
+        const state = gesture;
+        if (!state) return;
+        const touch = event.touches[0];
+        if (event.touches.length !== 1 || touch.identifier !== state.id) { cancelGesture(); return; }
+        updateGesture(state, touch);
+        if (!state.kind) return;
+        if (event.cancelable) event.preventDefault();
+        event.stopImmediatePropagation();
     };
     const end = event => {
-        if (!gesture) return;
         const state = gesture;
-        if (state.kind) {
-            event.preventDefault(); event.stopImmediatePropagation();
-            suppressClickUntil = Date.now() + 500;
-            if (event.type !== 'touchcancel' && !locked() && state.kind === 'seek' && Number.isFinite(state.target)) player.seek(state.target);
-            if (event.type !== 'touchcancel' && !locked() && state.kind !== 'seek' && !state.settings) state.commitOnRead = true;
-        }
+        if (event.type === 'touchcancel') { cancelGesture(); return; }
+        if (!state) return;
+        // Android may coalesce or skip the last move. Commit the actual lift
+        // position once, and never interpret a multi-finger release as a tap.
+        const last = event.changedTouches?.[0];
+        if (event.touches.length || (last && last.identifier !== state.id)) { cancelGesture(); return; }
+        if (last && !locked()) updateGesture(state, last);
         gesture = null;
+        const tapAllowed = !state.moved && !event.defaultPrevented && Date.now() - state.started < 500;
+        if (state.kind || player.touchControls) {
+            if (event.cancelable) event.preventDefault();
+            event.stopImmediatePropagation();
+            suppressClickUntil = Date.now() + 500;
+        }
+        if (!locked() && state.kind === 'seek' && Number.isFinite(state.target)) player.seek(state.target);
+        else if (tapAllowed) tap(state);
     };
     const click = event => {
-        if (Date.now() < suppressClickUntil && !interactive(event.target)) { event.preventDefault(); event.stopImmediatePropagation(); }
+        if (interactive(event.target)) return;
+        if (locked() || player.touchControls || Date.now() < suppressClickUntil) {
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            if (Date.now() >= suppressClickUntil) player.touchControls?.toggle();
+        }
     };
+    const doubleClick = event => {
+        if (!android && !locked() && !interactive(event.target)) player.fullScreen.toggle();
+    };
+    const visibility = () => { if (document.hidden) cancelGesture(); };
+    const listeners = [
+        [root, 'player-lock-change', cancelGesture], [root, 'player-source-change', cancelGesture],
+        [window, 'blur', cancelGesture], [document, 'visibilitychange', visibility],
+        [surface, 'click', click], [surface, 'dblclick', doubleClick]
+    ];
     if (surface && android) {
         surface.classList.add('player-touch-surface');
-        surface.addEventListener('touchstart', start, {capture:true, passive:true});
-        surface.addEventListener('touchmove', move, {capture:true, passive:false});
-        surface.addEventListener('touchend', end, {capture:true, passive:false});
-        surface.addEventListener('touchcancel', end, {capture:true, passive:false});
-        surface.addEventListener('click', click, true);
+        listeners.push([surface, 'touchstart', start], [surface, 'touchmove', move],
+            [surface, 'touchend', end], [surface, 'touchcancel', end]);
+    }
+    for (const [target, type, listener] of listeners) {
+        target?.addEventListener(type, listener, {capture:target !== window, passive:type === 'touchstart'});
     }
     player.on('destroy', () => {
-        destroyed = true; gesture = null; queue = []; clearTimeout(hideTimer);
+        destroyed = true;
+        cancelGesture();
+        clearTimeout(hideTimer);
         document.removeEventListener('keydown', keydown);
-        if (surface) {
-            for (const [type, listener] of [['touchstart',start],['touchmove',move],['touchend',end],['touchcancel',end],['click',click]]) surface.removeEventListener(type, listener, true);
-        }
+        for (const [target, type, listener] of listeners) target?.removeEventListener(type, listener, target !== window);
         feedback.remove();
         if (android && invoke) invoke('set_player_control', {control:'brightness', value:-1}).catch(() => {});
     });
