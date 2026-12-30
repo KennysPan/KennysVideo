@@ -334,19 +334,55 @@ button:focus-visible, a:focus-visible, input:focus-visible {
     scrollbar-color: #333 #111;
 }
 
-.search-tag {
+.search-history-entry {
+    display: inline-flex;
+    max-width: 100%;
+    min-width: 0;
     background: linear-gradient(135deg, var(--card-gradient-start), var(--card-gradient-end));
     color: var(--text-color);
-    padding: 0.5rem 1rem;
     border-radius: 0.5rem;
     font-size: 0.875rem;
     border: 1px solid var(--border-color);
     box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
 }
 
-.search-tag:hover {
-    background: linear-gradient(135deg, var(--card-gradient-end), var(--card-gradient-start));
-    border-color: var(--primary-color);
+.search-history-entry button {
+    min-height: 36px;
+    touch-action: manipulation;
+    transition: color 150ms, background-color 150ms;
+}
+
+.search-tag {
+    min-width: 0;
+    padding: 0 0.75rem;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    border-radius: 0.5rem 0 0 0.5rem;
+}
+
+.search-history-delete {
+    display: grid;
+    place-items: center;
+    flex: 0 0 36px;
+    border-left: 1px solid var(--border-color);
+    color: var(--text-muted);
+    border-radius: 0 0.5rem 0.5rem 0;
+}
+
+.search-tag:is(:hover, :focus-visible, :active) {
+    background: var(--card-accent);
+    color: var(--primary-light);
+}
+
+.search-history-delete:is(:hover, :focus-visible, :active) {
+    background: rgba(248, 113, 113, 0.12);
+    color: #fca5a5;
+}
+
+@media (pointer: coarse) {
+    .search-history-entry button, #clearHistoryBtn { min-height: 44px; }
+    .search-history-delete { flex-basis: 44px; }
 }
 
 .footer {

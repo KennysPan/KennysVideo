@@ -56,7 +56,7 @@ function enqueueSearchRequest(generation, options) {
         drainSearchRequests();
     });
 }
-async function search() {
+async function search({recordHistory = true} = {}) {
     // 密码保护校验
     if (window.isPasswordProtected && window.isPasswordVerified) { // Assuming these are globally available
         if (window.isPasswordProtected() && !window.isPasswordVerified()) {
@@ -104,9 +104,7 @@ async function search() {
     let allResults = [];
     if (typeof showLoading === 'function') showLoading(); else console.log("Loading..."); // Assuming showLoading is global
     
-        // 保存搜索历史
-        // Assuming saveSearchHistory is global or defined elsewhere (e.g., history.js)
-        if (typeof saveSearchHistory === 'function') saveSearchHistory(query); else console.warn("saveSearchHistory not defined");
+        if (recordHistory && typeof saveSearchHistory === 'function') saveSearchHistory(query);
         sessionStorage.setItem('lastSearchQuery', query);
         sessionStorage.setItem('lastPageView', 'searchResults');
         
