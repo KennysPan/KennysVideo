@@ -8,6 +8,8 @@ name = f'KennysVideo-{version}-x64-setup.exe'
 checksum = hashlib.sha256((output / name).read_bytes()).hexdigest()
 manifest = dict(tag_name=f'v{version}', draft=False, prerelease=False, installer_sha256=checksum,
                 assets=[dict(name=name, state='uploaded', browser_download_url=f'https://github.com/KennysPan/KennysVideo/releases/download/v{version}/{name}')])
+platform_notes = root / 'docs' / f'release-{version}-windows.md'
+if platform_notes.exists(): manifest['body'] = platform_notes.read_text(encoding='utf-8')
 (output / 'update.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2), encoding='utf-8')
 notes = f'''# KennysVideo {version}
 
@@ -44,5 +46,8 @@ KennysVideo-SHA256: {checksum}
 version_notes = root / 'docs' / f'release-{version}.md'
 if version_notes.exists():
     notes = version_notes.read_text(encoding='utf-8').rstrip() + f'\n\nKennysVideo-SHA256: {checksum}\n'
+android_apk = root / 'dist-android' / f'KennysVideo-{version}-android.apk'
+if android_apk.exists():
+    notes += f'\nKennysVideo-Android-SHA256: {hashlib.sha256(android_apk.read_bytes()).hexdigest()}\n'
 (output / f'KennysVideo-{version}-release-notes.md').write_text(notes, encoding='utf-8')
 print(checksum)

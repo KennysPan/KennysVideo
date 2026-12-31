@@ -1,5 +1,62 @@
-// 搜索功能 - 修改为支持多选API和多页结果
-async function search() {
+function normalizeSearchTitle(value) {
+    return String(value || '').normalize('NFKC').toLowerCase().replace(/[\s\p{P}\p{S}]/gu,'');
+}
+function similarSearchTerms(query) {
+    const terms = [];
+    for (const group of ['会悔回汇慧惠','期期待','友有又','再在','的地得','他她它','做作','像象向','晴情清','历厉力','未末']) {
+        for (let i=0;i<query.length;i++) if(group.includes(query[i])) {
+            for(const ch of group) if(ch!==query[i]) terms.push(query.slice(0,i)+ch+query.slice(i+1));
+        }
+    }
+    // Short fragments retrieve candidates from providers that only support exact keywords.
+    if(query.length>=3) terms.push(query.slice(0,2),query.slice(-2));
+    return [...new Set(terms)].filter(t=>t!==query).slice(0,2);
+}
+function searchTitleScore(title, query) {
+    const a=normalizeSearchTitle(title), b=normalizeSearchTitle(query);
+    if(a===b) return 100;
+    if(a.includes(b)) return 90;
+    if(b.length<3) return 0;
+    // Compare against title prefixes too, so “沉浸版/特别篇” suffixes do not mask a typo.
+    let best=Infinity;
+    for(const candidate of [a,a.slice(0,b.length)]) {
+        let row=Array.from({length:b.length+1},(_,i)=>i);
+        for(let i=0;i<candidate.length;i++) {
+            const next=[i+1];
+            for(let j=0;j<b.length;j++) next.push(Math.min(next[j]+1,row[j+1]+1,row[j]+(candidate[i]===b[j]?0:1)));
+            row=next;
+        }
+        best=Math.min(best,row[b.length]);
+    }
+    return best<=1 ? 70 : b.length>=5&&best<=2 ? 50 : 0;
+}
+// Search providers keep their existing wd contract; approximate requests are bounded.
+let searchGeneration = 0;
+// One shared pool also bounds overlapping searches. Native calls already in flight
+// finish normally; stale queued work never starts another network request.
+const SEARCH_CONCURRENCY = 6;
+const SEARCH_PAGE_SIZE = 60;
+let searchRequestsActive = 0;
+let searchRequestQueue = [];
+function drainSearchRequests() {
+    while (searchRequestsActive < SEARCH_CONCURRENCY && searchRequestQueue.length) {
+        const job = searchRequestQueue.shift();
+        if (job.generation !== searchGeneration) { job.resolve(null); continue; }
+        searchRequestsActive++;
+        Promise.resolve().then(job.run).then(job.resolve, job.reject).finally(() => {
+            searchRequestsActive--;
+            drainSearchRequests();
+        });
+    }
+}
+function enqueueSearchRequest(generation, options) {
+    return new Promise((resolve, reject) => {
+        searchRequestQueue.push({generation, resolve, reject,
+            run: () => generation === searchGeneration ? tauriConstants.invoke('make_http_request', {options}) : null});
+        drainSearchRequests();
+    });
+}
+async function search({recordHistory = true} = {}) {
     // 密码保护校验
     if (window.isPasswordProtected && window.isPasswordVerified) { // Assuming these are globally available
         if (window.isPasswordProtected() && !window.isPasswordVerified()) {
@@ -19,17 +76,40 @@ async function search() {
         return;
     }
     
+    const generation = ++searchGeneration;
+    searchRequestQueue.splice(0).forEach(job => job.resolve(null));
+    const sources = [...selectedAPIs];
+    try {
+    const scores = new Map();
+    const score = title => {
+        if (!scores.has(title)) scores.set(title, searchTitleScore(title, query));
+        return scores.get(title);
+    };
+    let visibleLimit = SEARCH_PAGE_SIZE;
+    let renderedOnce = false;
+    let renderFrame = null;
+    const flushResults = () => {
+        if (renderFrame !== null && typeof window.cancelAnimationFrame === 'function') window.cancelAnimationFrame(renderFrame);
+        renderFrame = null;
+        renderResults();
+        renderedOnce = true;
+    };
+    const scheduleResults = () => {
+        if (!renderedOnce || typeof window.requestAnimationFrame !== 'function') return flushResults();
+        if (renderFrame === null) renderFrame = window.requestAnimationFrame(() => {
+            renderFrame = null;
+            flushResults();
+        });
+    };
+    let allResults = [];
     if (typeof showLoading === 'function') showLoading(); else console.log("Loading..."); // Assuming showLoading is global
     
-    try {
-        // 保存搜索历史
-        // Assuming saveSearchHistory is global or defined elsewhere (e.g., history.js)
-        if (typeof saveSearchHistory === 'function') saveSearchHistory(query); else console.warn("saveSearchHistory not defined");
+        if (recordHistory && typeof saveSearchHistory === 'function') saveSearchHistory(query);
         sessionStorage.setItem('lastSearchQuery', query);
         sessionStorage.setItem('lastPageView', 'searchResults');
         
-        let allResults = [];
-        const searchPromises = selectedAPIs.map(async (apiId) => { // selectedAPIs from app_globals.js
+        const searchSources = (term, approximate=false) => Promise.all(sources.map(async (apiId) => {
+            if (generation !== searchGeneration) return [];
             let apiUrl = ''; 
             try {
                 const resultsAreaEl = document.getElementById('resultsArea');
@@ -44,13 +124,13 @@ async function search() {
                     if (!customApi) return [];
                     apiBaseUrl = customApi.url;
                     // API_CONFIG assumed to be global or defined elsewhere
-                    apiUrl = apiBaseUrl + API_CONFIG.search.path + encodeURIComponent(query);
+                    apiUrl = apiBaseUrl + API_CONFIG.search.path + encodeURIComponent(term);
                     apiName = customApi.name;
                 } else {
                     // API_SITES assumed to be global
                     if (!API_SITES[apiId]) return [];
                     apiBaseUrl = API_SITES[apiId].api;
-                    apiUrl = apiBaseUrl + API_CONFIG.search.path + encodeURIComponent(query);
+                    apiUrl = apiBaseUrl + API_CONFIG.search.path + encodeURIComponent(term);
                     apiName = API_SITES[apiId].name;
                 }
                 
@@ -68,7 +148,8 @@ async function search() {
                 };
                 console.log(`[MY_APP_DEBUG_APP_SEARCH] API ${apiId} Invoking make_http_request for main search:`, JSON.stringify(rustRequestOptions));
                 
-                const rustResponse = await tauriConstants.invoke('make_http_request', { options: rustRequestOptions });
+                const rustResponse = await enqueueSearchRequest(generation, rustRequestOptions);
+                if (!rustResponse || generation !== searchGeneration) return [];
                 console.log(`[MY_APP_DEBUG_APP_SEARCH] API ${apiId} Response from Rust. Status: ${rustResponse.status}. Body preview: ${(rustResponse.body || "").substring(0,100)}`);
 
                 if (!(rustResponse.status >= 200 && rustResponse.status < 300)) {
@@ -99,14 +180,19 @@ async function search() {
                     api_url: apiId.startsWith('custom_') ? (typeof getCustomApiInfo === 'function' ? getCustomApiInfo(apiId.replace('custom_', ''))?.url : undefined) : undefined
                 }));
                 
+                if (!approximate && generation === searchGeneration && results.length) {
+                    allResults.push(...results);
+                    scheduleResults();
+                    if (typeof hideLoading === 'function') hideLoading();
+                }
                 const pageCount = data.pagecount || 1;
-                const pagesToFetch = Math.min(pageCount - 1, API_CONFIG.search.maxPages - 1);
+                const pagesToFetch = approximate ? 0 : Math.min(pageCount - 1, API_CONFIG.search.maxPages - 1);
                 
                 if (pagesToFetch > 0) {
                     const additionalPagePromises = [];
                     for (let page = 2; page <= pagesToFetch + 1; page++) {
                         const pageUrl = apiBaseUrl + API_CONFIG.search.pagePath
-                            .replace('{query}', encodeURIComponent(query))
+                            .replace('{query}', encodeURIComponent(term))
                             .replace('{page}', page);
                         
                         const pagePromise = (async () => {
@@ -123,7 +209,8 @@ async function search() {
                                 };
                                 console.log(`[MY_APP_DEBUG_APP_SEARCH] API ${apiId} Invoking make_http_request for page ${page}:`, JSON.stringify(pageRequestOptions));
 
-                                const pageRustResponse = await tauriConstants.invoke('make_http_request', { options: pageRequestOptions });
+                                const pageRustResponse = await enqueueSearchRequest(generation, pageRequestOptions);
+                                if (!pageRustResponse || generation !== searchGeneration) return [];
                                 console.log(`[MY_APP_DEBUG_APP_SEARCH] API ${apiId} Page ${page} Response from Rust. Status: ${pageRustResponse.status}. Body preview: ${(pageRustResponse.body || "").substring(0,100)}`);
 
                                 if (!(pageRustResponse.status >= 200 && pageRustResponse.status < 300)) {
@@ -169,20 +256,31 @@ async function search() {
                 console.warn(`API ${apiId} (${apiUrl || 'URL未定义'}) 搜索最外层捕获失败:`, error.message);
                 return [];
             }
-        });
+        }));
         
-        const resultsArray = await Promise.all(searchPromises);
+        const resultsArray = await searchSources(query);
         
         resultsArray.forEach(results => {
             if (Array.isArray(results) && results.length > 0) {
                 allResults = allResults.concat(results);
             }
         });
-        
-        const searchResultsCount = document.getElementById('searchResultsCount');
-        if (searchResultsCount) {
-            searchResultsCount.textContent = allResults.length;
+        if (generation !== searchGeneration) return;
+        if(!allResults.some(item=>score(item.vod_name)>=90)) {
+            const approximate=await Promise.all(similarSearchTerms(query).map(term=>searchSources(term,true)));
+            allResults.push(...approximate.flat(2).filter(item=>score(item.vod_name)>0));
         }
+        if (generation !== searchGeneration) return;
+        flushResults();
+        function renderResults() {
+        if (generation !== searchGeneration) return;
+        const seenResults=new Set();
+        allResults=allResults.filter(item=>{
+            const key=`${item.source_code}:${item.vod_id}`;
+            if(seenResults.has(key)) return false;
+            seenResults.add(key); return true;
+        }).sort((a,b)=>score(b.vod_name)-score(a.vod_name));
+        
         
         const resultsAreaEl = document.getElementById('resultsArea');
         if (resultsAreaEl) resultsAreaEl.classList.remove('hidden');
@@ -190,6 +288,8 @@ async function search() {
         const resultsDiv = document.getElementById('results');
         
         if (!allResults || allResults.length === 0) {
+            const count = document.getElementById('searchResultsCount');
+            if (count) count.textContent = 0;
             resultsDiv.innerHTML = `
                 <div class="col-span-full text-center py-16">
                     <svg class="mx-auto h-12 w-12 text-gray-500" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -213,7 +313,10 @@ async function search() {
             });
         }
 
-        const safeResults = allResults.map(item => {
+        const searchResultsCount = document.getElementById('searchResultsCount');
+        if (searchResultsCount) searchResultsCount.textContent = allResults.length;
+
+        const safeResults = allResults.slice(0, visibleLimit).map(item => {
             const safeId = item.vod_id ? item.vod_id.toString().replace(/[^\w-]/g, '') : '';
             const safeName = (item.vod_name || '').toString()
                 .replace(/</g, '<')
@@ -266,7 +369,21 @@ async function search() {
         }).join('');
         
         resultsDiv.innerHTML = safeResults;
+        if (allResults.length > visibleLimit && typeof document.createElement === 'function') {
+            const more = document.createElement('button');
+            more.type = 'button';
+            more.className = 'col-span-full py-3 px-4 rounded-lg border border-cyan-700 text-cyan-300';
+            more.textContent = `显示更多（已显示 ${Math.min(visibleLimit, allResults.length)} / ${allResults.length}）`;
+            more.onclick = () => {
+                if (generation !== searchGeneration) return;
+                visibleLimit += SEARCH_PAGE_SIZE;
+                flushResults();
+            };
+            resultsDiv.append(more);
+        }
+        }
     } catch (error) {
+        if (generation !== searchGeneration) return;
         console.error('搜索错误:', error);
         if (error.name === 'AbortError') {
             if (typeof showToast === 'function') showToast('搜索请求超时，请检查网络连接', 'error'); else console.error('Search timed out');
@@ -274,6 +391,6 @@ async function search() {
             if (typeof showToast === 'function') showToast('搜索请求失败，请稍后重试', 'error'); else console.error('Search failed');
         }
     } finally {
-        if (typeof hideLoading === 'function') hideLoading(); else console.log("Loading complete."); // Assuming hideLoading is global
+        if (generation === searchGeneration && typeof hideLoading === 'function') hideLoading();
     }
 }

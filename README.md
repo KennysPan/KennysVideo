@@ -4,25 +4,29 @@
 
 **简体中文** | [English](README.en.md)
 
-面向 Windows 的开源视频客户端，集影视发现、资源搜索、在线播放、剧集管理和观看历史于一体。下载后即可安装使用，无需自行部署本地服务。
+KennysVideo 是一款面向 Windows 和 Android 的开源视频客户端，支持搜索影片、切换来源、选集播放和断点续播。安装后即可使用，无需自行部署服务器。
 
-KennysVideo 基于 [KeyRotate/LibreTV-App](https://github.com/KeyRotate/LibreTV-App) 二次开发，其上游为 [LibreSpark/LibreTV](https://github.com/LibreSpark/LibreTV)。修改版由 KennysPan 维护，重点优化 Windows 桌面交互、播放器全屏、海报加载、品牌界面和双源版本更新体验。
+KennysVideo 基于 [KeyRotate/LibreTV-App](https://github.com/KeyRotate/LibreTV-App) 二次开发，其上游为 [LibreSpark/LibreTV](https://github.com/LibreSpark/LibreTV)。修改版由 KennysPan 维护，重点优化桌面快捷键、手机播放手势、海报加载和双源更新。
 
 [国内下载（Gitee）](https://gitee.com/kennysPan/kennys-video/releases/latest) · [GitHub 下载](https://github.com/KennysPan/KennysVideo/releases/latest) · [开源来源与许可](#开源来源与许可)
+
+**[1.1.37 更新说明](docs/release-1.1.37.md)** · [历次更新](CHANGELOG.md)
+
+在「搜索」页，点击或轻触关键词旁的 × 就能单独删除一条搜索记录。其他记录和观看进度都会保留。
 
 ## 项目概览
 
 | 项目 | 说明 |
 | --- | --- |
 | 产品名称 | KennysVideo |
-| 当前发布平台 | Windows x64 |
-| 应用形态 | Tauri 桌面客户端，提供安装版和免安装版 |
+| 当前发布平台 | Windows x64、Android ARM64 和 x86_64 |
+| 应用形态 | Windows 安装版、Windows 便携版、Android APK |
 | 主要技术 | Rust、Tauri、HTML、CSS、JavaScript、Tailwind CSS、DPlayer、hls.js |
 | 使用方式 | 安装客户端后直接使用，不需要另行运行 Node.js 服务或数据库 |
 | 发布渠道 | GitHub 与 Gitee，支持程序内检查与下载安装更新 |
-| 本仓库用途 | 维护 Windows 客户端与反馈服务源码、构建说明、测试脚本及正式发行版 |
+| 本仓库用途 | 维护 Windows、Android 客户端与反馈服务源码、构建说明、测试脚本及正式发行版 |
 
-上游具备跨平台基础，本修改版当前以 Windows x64 的实际构建与桌面体验为维护重点。其他平台的编译配置不代表本仓库已提供对应版本。
+两个客户端使用相同的版本号和同一份发行公告。搜索记录、观看进度和设置保存在各自设备上，可通过导出和导入配置迁移。
 
 ## 功能详解
 
@@ -40,7 +44,7 @@ KennysVideo 基于 [KeyRotate/LibreTV-App](https://github.com/KeyRotate/LibreTV-
 - 支持管理内置数据源、全选、全不选和选择普通资源，搜索时沿用用户的来源选择。
 - 支持添加、编辑、启用和删除自定义 API，配置名称、接口地址及可选详情地址。
 - 详情区域展示可用剧集并提供排序操作，方便定位要播放的集数。
-- 保留搜索历史，减少重复输入。
+- 点击最近搜索的关键词可再次搜索，点击旁边的 × 只删除这一条。选择「全部清空」可删除所有搜索记录。
 
 自定义 API 需要符合应用当前支持的采集接口结构；填写任意网页地址并不意味着能够作为视频源使用。资源是否可搜索或播放，取决于来源接口及实际播放地址的可用性。
 
@@ -75,7 +79,7 @@ KennysVideo 基于 [KeyRotate/LibreTV-App](https://github.com/KeyRotate/LibreTV-
 
 - 在本地保存观看记录、来源、集数、播放位置和搜索历史；当前观看历史最多保留 50 条。
 - 播放过程中定期保存进度，支持从历史入口继续观看及清空历史记录。
-- 支持将应用设置、所选来源、自定义来源以及相关历史导出为 JSON，再通过导入功能恢复。
+- 将设置、主题、所选来源、自定义来源和历史记录导出为 `.KennysVideo` 文件。导入兼容旧版 JSON，详见[配置格式](docs/config-format.md)。
 - 配置导入会检查文件格式、大小与数据摘要，以识别不匹配或损坏的配置文件。
 - 设置页保留本地数据清理入口；界面中的“清除 Cookie”用于清理应用相关本地存储。
 
@@ -99,6 +103,12 @@ KennysVideo 基于 [KeyRotate/LibreTV-App](https://github.com/KeyRotate/LibreTV-
 - 系统托盘提供恢复窗口和退出入口；标题栏最小化按钮仍使用常规任务栏最小化行为。
 - 安装程序维护桌面及开始菜单快捷方式，并刷新对应应用图标。
 
+### 9. Android 播放手势
+
+- 左右滑动预览进度，松手后跳转。左侧上下滑动调节亮度，右侧上下滑动调节音量。
+- 双击左右两侧可快退或快进 10 秒，双击中间可暂停或继续。长按临时加速到 3 倍，松手或开始滑动就恢复原倍速。
+- 横屏播放时画面居中，控件避开摄像头。全屏可选集、调倍速和锁定触控。
+
 ### 观看提示与自定义数据源
 
 - 自定义 API 可加入聚合搜索，并继续支持影片详情、剧集及播放流程。
@@ -110,14 +120,14 @@ KennysVideo 基于 [KeyRotate/LibreTV-App](https://github.com/KeyRotate/LibreTV-
 - 设置页与播放页提供反馈表单，提交问题、复现步骤和可选回复邮箱，失败保留输入，重试使用相同编号避免重复入队。
 - 客户端通过维护者的 HTTPS 接口提交报告，不包含 SMTP 授权码；普通用户无需自行部署服务。
 - 服务端使用 Python、Gunicorn、SQLite、Nginx 与 QQ SMTP，先持久保存再发送 HTML/纯文本邮件，带现有头像、品牌配色和问题分区。
-- 报告在反馈服务器最多保存 30 天，不自动附带观看记录、视频地址、自定义 API、日志或截图。
+- 反馈服务器记录来源 IP 和随机安装标识摘要，用于防止滥发。报告与 IP 最多保存 30 天，不自动附带观看记录、视频地址、自定义 API、日志或截图。
 - 自建服务的部署说明和接口契约见 [server/feedback](server/feedback/)。真实提交、实际收件及 HTML 排版已验证；原生 WebView2 自动化桌面验收仍未完成，详见 [验证记录](docs/bug-feedback.md)。
 
 ## 技术栈与职责
 
 | 技术／组件 | 在项目中的作用 |
 | --- | --- |
-| Tauri 2 系列 | 将前端资源与 Rust 原生能力组成桌面应用，提供窗口、IPC 和系统托盘等接口。 |
+| Tauri 2 系列 | 在 Windows 和 Android 上连接前端界面与 Rust 原生能力。 |
 | Rust 2021 | 实现来源请求与解析、海报下载、版本检查、安装包下载校验、窗口和关闭行为。 |
 | HTML、CSS、原生 JavaScript | 构建首页、搜索、筛选、历史、设置和播放器；前端按功能拆分脚本。 |
 | Tailwind CSS、PostCSS、Autoprefixer | 生成基础界面样式，配合播放器和设置页专用 CSS 完成布局与主题。 |
@@ -127,7 +137,7 @@ KennysVideo 基于 [KeyRotate/LibreTV-App](https://github.com/KeyRotate/LibreTV-
 | scraper | 解析部分来源返回的 HTML 详情内容。 |
 | sha2、Base64 | 计算安装包 SHA256 摘要，以及将验证后的图片编码为前端可显示的数据。 |
 | tauri-plugin-single-instance | 识别重复启动，并恢复已有主窗口。 |
-| WebView2 | Windows 端网页界面运行环境，由 Tauri 使用系统 WebView 承载前端。 |
+| WebView2 和 Android System WebView | 分别承载 Windows 和 Android 的界面。 |
 | NSIS、Tauri CLI | 构建 Windows 安装程序，处理覆盖升级、快捷方式和卸载相关流程。 |
 | Python 3、Gunicorn、SQLite、Nginx、SMTP | 可选维护者反馈服务：HTTPS 接口、持久队列、邮件转发与运行管理；普通用户不需要部署。 |
 | Node.js／npm、Cargo | 安装构建依赖、运行开发命令和编译原生程序。 |
@@ -153,12 +163,12 @@ KennysVideo 基于 [KeyRotate/LibreTV-App](https://github.com/KeyRotate/LibreTV-
 
 1. 启动时检查版本，设置页也提供“检查更新”按钮。
 2. 优先获取 GitHub 的版本信息，等待预算为 3 秒；超时、请求失败或返回的发布信息不可用时，转向 Gitee。
-3. 下载优先尝试 GitHub。出现连接超时、下载停滞，或下载至少 5 秒后的平均速度低于 64 KiB/s 时，尝试 Gitee 的同版本安装包。
+3. 按检查结果选择下载来源。从 GitHub 下载时，如果连接超时、下载停滞或前 5 秒平均速度低于 64 KiB/s，会重试 Gitee 上的同版本安装包。
 4. 换源会重新开始下载，不是断点续传；进度随当前来源重新计算。
 
 ### 下载进度与校验
 
-- 更新窗口展示当前版本、目标版本、下载进度及相关状态。
+- 更新窗口展示当前版本、目标版本、当前平台的更新说明和下载进度。
 - 已知文件大小时，按实际收到的字节计算百分比；响应未提供大小时，显示不确定进度状态。
 - 下载完成后进入校验，只有校验并保存成功才显示完成状态。
 - 通过 SHA256 检查下载文件与发布摘要的一致性，在启动安装前再次校验。
@@ -166,6 +176,8 @@ KennysVideo 基于 [KeyRotate/LibreTV-App](https://github.com/KeyRotate/LibreTV-
 - 校验用于检查文件是否与发布摘要一致，不等同于 Windows Authenticode 发行者签名。
 
 ### 覆盖升级
+
+- Android 下载 APK 并校验后，由系统提示确认安装。升级时需要沿用原包名和签名。
 
 - 安装器检测已安装版本：未安装时执行首次安装，检测到旧版时在原目录覆盖升级，并阻止降级安装。
 - 延用原有应用安装标识，支持从旧版 LibreTV 安装升级至 KennysVideo，保留本地设置和观看历史。
@@ -178,11 +190,12 @@ KennysVideo 基于 [KeyRotate/LibreTV-App](https://github.com/KeyRotate/LibreTV-
 
 | 文件 | 用途 |
 | --- | --- |
+| KennysVideo-版本号-android.apk | Android 安装包，升级时使用相同签名的正式版。 |
 | KennysVideo-版本号-x64-setup.exe | 推荐使用的安装程序，适用于首次安装及覆盖升级。 |
-| KennysVideo-版本号-x64.exe | 免安装程序，在 Gitee 发行版页面提供。 |
+| KennysVideo-版本号-x64.exe | Windows 便携版，无需安装。 |
 | KennysVideo-版本号-source.zip | 完整修改版源码，包含 LICENSE、NOTICE、构建说明与测试脚本。 |
 
-初次使用可按“安装 → 在设置页确认来源 → 首页浏览或搜索 → 选择剧集播放”的顺序操作。系统需具备 WebView2 运行环境；推荐、图片与播放是否可用，还取决于第三方来源和当前网络。
+初次使用可按“安装 → 在设置页确认来源 → 首页浏览或搜索 → 选择剧集播放”的顺序操作。Windows 需要 WebView2，Android 建议保持系统 WebView 为最新版。推荐、图片与播放是否可用，还取决于第三方来源和当前网络。
 
 当前默认分支已包含可直接浏览和克隆的客户端及反馈服务源码。1.1.14 及此前发行版的标签创建于源码入库之前，对应平台自动生成的 Source code 包仍可能只含文档；复现这些版本请使用发行版附带的带版本号 source.zip。
 
@@ -190,7 +203,7 @@ KennysVideo 基于 [KeyRotate/LibreTV-App](https://github.com/KeyRotate/LibreTV-
 
 以下目录已在仓库中提供，也包含于发行版源码包：
 
-[前端源码](public/) · [Rust 与桌面配置](src-tauri/) · [反馈服务](server/feedback/) · [测试脚本](tests/) · [构建指南](BUILDING.md)
+[前端源码](public/) · [Rust 与双端配置](src-tauri/) · [Android 工程](src-tauri/gen/android/) · [反馈服务](server/feedback/) · [测试脚本](tests/) · [构建指南](BUILDING.md)
 
 | 路径 | 内容 |
 | --- | --- |
@@ -207,6 +220,10 @@ KennysVideo 基于 [KeyRotate/LibreTV-App](https://github.com/KeyRotate/LibreTV-
 | src-tauri/installer-template.nsi | NSIS 安装、升级、快捷方式和图标处理。 |
 | server/feedback/ | 反馈 API、HTML 邮件模板、systemd／Nginx 示例与接口契约，不含实际凭据。 |
 | tests/、docs/、BUILDING.md | 回归验证脚本、功能说明与构建发布文档。 |
+
+### Android 构建
+
+仓库已包含 [Android 工程](src-tauri/gen/android/)，无需重新初始化。请按 [Android 构建指南](docs/android.md) 配置 JDK、SDK、NDK 和 Rust 目标。
 
 ### Windows 构建步骤
 
@@ -242,6 +259,6 @@ npm run tauri -- build --bundles nsis --target x86_64-pc-windows-msvc -- --locke
 
 ## 项目反馈
 
-可在软件的“反馈 BUG”中提交问题，也可使用仓库 Issues 提交问题或功能建议。为便于复现，建议附上软件版本、Windows 版本、操作步骤、预期结果和实际现象；播放相关问题可补充来源名称及是否可稳定复现。
+可在软件的“反馈 BUG”中提交问题，也可使用仓库 Issues 提交问题或功能建议。为便于复现，建议附上软件版本、操作系统及版本、操作步骤、预期结果和实际现象；播放相关问题可补充来源名称及是否可稳定复现。
 
 [GitHub 仓库](https://github.com/KennysPan/KennysVideo) · [Gitee 仓库](https://gitee.com/kennysPan/kennys-video)

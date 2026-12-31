@@ -112,9 +112,8 @@ npx tauri build
 ## 4. 打包移动应用
 
 ### Android
-确保已根据 Tauri 文档配置好 Android 开发环境 (Android SDK, NDK)。
+本仓库已经包含 Android 工程，无需再次运行 `android init`。请先按照 [Android 构建指南](docs/android.md) 配置 JDK、SDK、NDK 和 Rust 目标。
 ```bash
-npx tauri android init  # 如果是首次为 Android 初始化项目
 npx tauri android dev   # 在连接的设备或模拟器上以开发模式运行
 npx tauri android build # 打包 Android 应用 (APK 和 AAB)
 ```

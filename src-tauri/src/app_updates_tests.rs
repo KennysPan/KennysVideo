@@ -16,6 +16,7 @@ fn server(status: u16, body: Vec<u8>, header_delay: Duration, chunk_delay: Durat
 }
 #[test]
 fn stable_versions_and_ready_assets() {
+    assert_eq!(platform_notes("## Windows 电脑端\n电脑更新\n## Android 手机端\n手机更新"),Some("电脑更新".into()));
     for source in [Source::Github,Source::Gitee] {
         assert!(evaluate_release("1.1.7",release("1.1.10",source),source).unwrap().available);
         assert!(!evaluate_release("1.1.7",release("1.1.7",source),source).unwrap().available);

@@ -2,11 +2,15 @@ use reqwest::header::{HeaderMap, HeaderValue, USER_AGENT, CONTENT_TYPE};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use tauri;
+#[cfg(not(target_os = "android"))]
 use tauri::Manager;
 use once_cell::sync::Lazy; // For lazy static initialization
 mod poster_images;
 mod app_updates;
+#[cfg(not(target_os = "android"))]
 mod window_close;
+#[cfg(target_os = "android")]
+mod android_support;
 #[cfg(target_os = "windows")]
 mod system_tray;
 
@@ -198,25 +202,6 @@ static API_PATH_DEFAULTS: Lazy<ApiPathConfig> = Lazy::new(|| ApiPathConfig {
 // --- End API Configuration Structures ---
 
 // --- New Tauri Commands for API access ---
-
-#[derive(Serialize, Deserialize, Debug)]
-struct SearchResultItem {
-    // Define fields based on what the JS expects in the 'list' array
-    // e.g., vod_id, vod_name, vod_pic, type_name, vod_remarks, etc.
-    // For now, we'll assume the body from make_http_request is a JSON string
-    // that the frontend can parse directly. If we need to process it in Rust,
-    // we'd define more specific structs here.
-    // This command will return the raw JSON string body for now.
-}
-
-#[derive(Serialize, Deserialize, Debug)]
-struct SearchResponse {
-    code: u16,
-    msg: Option<String>,
-    list: serde_json::Value, // Assuming list can be any array of objects
-                             // Or define a Vec<SearchResultItem> if item structure is fixed
-}
-
 
 #[tauri::command]
 async fn search_videos(
@@ -451,6 +436,7 @@ async fn make_http_request(options: HttpRequestOptions) -> Result<HttpResponse, 
 // use tauri_plugin_log::{Builder, Target}; // Temporarily commented out
 
 #[tauri::command]
+#[cfg(not(target_os = "android"))]
 fn set_player_fullscreen(window: tauri::WebviewWindow, fullscreen: bool) -> Result<(), String> {
     window.set_fullscreen(fullscreen).map_err(|error| error.to_string())
 }
@@ -481,7 +467,8 @@ pub fn run() {
           let _ = window.set_focus();
       }
   }));
-  builder
+  #[cfg(not(target_os = "android"))]
+  let builder = builder
     .on_window_event(|window, event| {
       #[cfg(target_os = "windows")]
       if window.label() == "main" {
@@ -501,11 +488,9 @@ pub fn run() {
         let _ = webview.eval(include_str!("../../public/js/window_close.js"));
       }
     })
-    // .plugin( // Temporarily commented out
-        // log_builder
-            // .level(log::LevelFilter::Debug) 
-            // .build()
-    // )
+    ;
+  #[cfg(not(target_os = "android"))]
+  let builder = builder
     .invoke_handler(tauri::generate_handler![
         make_http_request,
         search_videos,
@@ -521,10 +506,23 @@ pub fn run() {
         app_updates::open_app_download_page
         // 如果您有其他 command，请在此处添加，用逗号分隔
         // e.g., another_command, yet_another_command
-    ])
-    .setup(|app| {
+    ]);
+  #[cfg(target_os = "android")]
+  let builder = builder.plugin(android_support::init()).invoke_handler(tauri::generate_handler![
+      make_http_request, search_videos, claim_startup_disclaimer,
+      poster_images::fetch_poster_image, android_support::set_player_fullscreen, android_support::export_config_file,
+      app_updates::check_app_update, app_updates::download_app_update,
+      app_updates::install_app_update, app_updates::open_app_download_page
+      , android_support::get_player_controls, android_support::set_player_control
+  ]);
+  builder.setup(|app| {
+      #[cfg(not(target_os = "android"))]
+      {
       let path = app.path().app_config_dir()?.join("close-preference.json");
       app.manage(window_close::CloseState::load(path));
+      }
+      #[cfg(target_os = "android")]
+      let _ = app;
       #[cfg(target_os = "windows")]
       system_tray::setup(app)?;
       Ok(())

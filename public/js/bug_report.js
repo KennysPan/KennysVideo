@@ -3,6 +3,16 @@
     let sending = false;
     let sent = false;
     let submission;
+    let deviceId;
+    function installationId() {
+        if (deviceId) return deviceId;
+        try { deviceId = localStorage.getItem('kennysvideo.feedback.device'); } catch { /* Storage may be disabled. */ }
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(deviceId || '')) {
+            deviceId = crypto.randomUUID();
+            try { localStorage.setItem('kennysvideo.feedback.device', deviceId); } catch { /* Retain the identifier for this window. */ }
+        }
+        return deviceId;
+    }
     const ready = () => {
         try {
             const endpoint = new URL(BUG_REPORT_CONFIG.endpoint);
@@ -38,7 +48,7 @@
         }
         const version = SITE_CONFIG.version;
         const platform = navigator.userAgentData?.platform || navigator.platform || '未知';
-        const report = { title, description, steps, reply_email: email, version, platform };
+        const report = { title, description, steps, reply_email: email, version, platform, device_id: installationId(), privacy_version: 2 };
         const fingerprint = JSON.stringify(report);
         if (!submission || submission.fingerprint !== fingerprint) {
             submission = { fingerprint, id: crypto.randomUUID() };
@@ -57,6 +67,10 @@
             let result;
             try { result = await response.json(); } catch { throw new Error('服务未返回有效结果，请稍后重试'); }
             if (response.status === 429) throw new Error('反馈过于频繁或发送额度已用完，请稍后再试');
+            if (response.status === 423 && result?.code === 'device_blocked') {
+                const until = new Date(Number(result.blocked_until) * 1000);
+                throw new Error(`此设备的反馈功能暂时受限${Number.isFinite(until.getTime()) ? '，恢复时间：' + until.toLocaleString('zh-CN') : '，请稍后再试'}。其他功能不受影响，内容已保留`);
+            }
             if (response.status === 503) throw new Error('反馈服务暂不可用，内容已保留，请稍后重试');
             if (response.status === 400) throw new Error('报告格式未通过校验，内容已保留（400）');
             if (response.status === 403) throw new Error('反馈服务拒绝了当前应用来源，内容已保留（403）');
@@ -88,6 +102,7 @@
             dialog.className = 'bug-report-dialog';
             dialog.setAttribute('aria-labelledby', 'bugReportTitle');
             dialog.innerHTML = '<form><h2 id="bugReportTitle">反馈 BUG</h2><p class="bug-report-device"></p><label>问题标题<input name="title" required maxlength="100" placeholder="例如：点击全屏后进度条不显示" autofocus></label><label>问题描述<textarea name="description" required maxlength="4000" placeholder="请说明遇到的问题、预期结果和实际情况"></textarea></label><label>复现步骤（可选）<textarea name="steps" maxlength="2000" placeholder="例如：打开影片 → 点击全屏 → …"></textarea></label><label>回复邮箱（可选）<input name="email" type="email" maxlength="254" autocomplete="email" placeholder="方便开发者联系你"></label><p style="margin-top:16px">点击发送后，你填写的内容、软件版本及运行平台将提交到开发者的反馈服务器，保存最多 30 天，并通过邮件转交开发者。</p><p class="bug-report-status" role="status" aria-live="polite"></p><div class="bug-report-actions"><button type="button" data-dismiss>取消</button><button type="submit">发送报告</button></div></form>';
+            dialog.querySelector('form > p[style]').textContent = '点击发送后，填写内容、软件版本及平台将提交到开发者服务器并通过邮件转交。服务器同时记录来源 IP 和随机安装标识摘要，仅管理员可见，用于处理滥发；不读取硬件序列号。报告及 IP 最多保留 30 天；反馈禁用记录在期限内保留（最多 365 天），到期恢复。';
             dialog.querySelector('form').addEventListener('submit', submit);
             dialog.querySelector('[data-dismiss]').addEventListener('click', () => { if (!sending) dialog.close(); });
             dialog.addEventListener('cancel', event => { if (sending) event.preventDefault(); });

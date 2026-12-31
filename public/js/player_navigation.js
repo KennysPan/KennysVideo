@@ -1,5 +1,5 @@
 // 更新播放视频函数，修改为在新标签页中打开播放页面，并保存到历史记录
-function playVideo(url, vod_name, sourceCode, episodeIndex = 0) {
+function playVideo(url, vod_name, sourceCode, episodeIndex = 0, playbackPosition = 0, providerName = '') {
     // 密码保护校验
     if (window.isPasswordProtected && window.isPasswordVerified) { // Assuming these are globally available
         if (window.isPasswordProtected() && !window.isPasswordVerified()) {
@@ -12,9 +12,9 @@ function playVideo(url, vod_name, sourceCode, episodeIndex = 0) {
         return;
     }
     
-    let sourceName = '';
+    let sourceName = providerName;
     const modalTitleEl = document.getElementById('modalTitle'); // Corrected from modalTitle
-    if (modalTitleEl) {
+    if (modalTitleEl && !sourceName) {
         const sourceSpan = modalTitleEl.querySelector('span.text-gray-400');
         if (sourceSpan) {
             const sourceText = sourceSpan.textContent;
@@ -30,6 +30,7 @@ function playVideo(url, vod_name, sourceCode, episodeIndex = 0) {
     localStorage.setItem('currentVideoTitle', currentVideoTitleForStorage);
     localStorage.setItem('currentEpisodeIndex', episodeIndex);
     localStorage.setItem('currentEpisodes', JSON.stringify(currentEpisodes)); // Store the global currentEpisodes
+    localStorage.setItem('currentEpisodeNames', JSON.stringify(currentEpisodeNames || []));
     localStorage.setItem('episodesReversed', episodesReversed);
 
     const modal = document.getElementById('modal');
@@ -46,8 +47,11 @@ function playVideo(url, vod_name, sourceCode, episodeIndex = 0) {
         url: url,
         episodeIndex: episodeIndex,
         sourceName: sourceName,
+        sourceCode,
+        playbackPosition,
         timestamp: Date.now(),
         episodes: currentEpisodes && currentEpisodes.length > 0 ? [...currentEpisodes] : [] // Use global currentEpisodes
+        , episodeNames: currentEpisodeNames && currentEpisodeNames.length > 0 ? [...currentEpisodeNames] : []
     };
     
     // addToViewingHistory is assumed to be global or in another module (e.g., history.js)
@@ -57,17 +61,18 @@ function playVideo(url, vod_name, sourceCode, episodeIndex = 0) {
         console.warn("addToViewingHistory function not found.");
     }
     
-    const playerUrl = `player.html?url=${encodeURIComponent(url)}&title=${encodeURIComponent(videoTitleForHistory)}&index=${episodeIndex}&source=${encodeURIComponent(sourceName)}&source_code=${encodeURIComponent(sourceCode)}`;
+    const playerUrl = `player.html?url=${encodeURIComponent(url)}&title=${encodeURIComponent(videoTitleForHistory)}&index=${episodeIndex}&source=${encodeURIComponent(sourceName)}&source_code=${encodeURIComponent(sourceCode)}&position=${Math.floor(playbackPosition)}`;
     showVideoPlayer(playerUrl);
 }
 
 // 弹出播放器页面 (修改为标准页面导航)
 function showVideoPlayer(url) {
+    try { window.capturePlayerReturn?.(); } catch (error) { console.warn('Optional return state not saved', error); }
     console.log('[AppNavigation] Navigating to player URL:', url);
     window.location.href = url;
 }
 
-// 关闭播放器页面 (此函数不再由 player.js 中的 goBack 调用)
+// Compatibility entry point for the player's embedded-window fallback.
 // Kept for potential other uses or if legacy calls exist.
 function closeVideoPlayer() {
     console.log('[AppNavigation] closeVideoPlayer called. With full page navigation for player, this function might be obsolete or behave differently.');
@@ -82,31 +87,4 @@ function closeVideoPlayer() {
         console.log('[AppNavigation] Calling resetSearchArea if closeVideoPlayer is still triggered.');
         resetSearchArea();
     }
-}
-
-// 播放上一集
-function playPreviousEpisode(sourceCode) {
-    // currentEpisodeIndex, currentEpisodes, currentVideoTitle from app_globals.js
-    if (currentEpisodeIndex > 0) {
-        const prevIndex = currentEpisodeIndex - 1;
-        const prevUrl = currentEpisodes[prevIndex];
-        playVideo(prevUrl, currentVideoTitle, sourceCode, prevIndex);
-    }
-}
-
-// 播放下一集
-function playNextEpisode(sourceCode) {
-    // currentEpisodeIndex, currentEpisodes, currentVideoTitle from app_globals.js
-    if (currentEpisodeIndex < currentEpisodes.length - 1) {
-        const nextIndex = currentEpisodeIndex + 1;
-        const nextUrl = currentEpisodes[nextIndex];
-        playVideo(nextUrl, currentVideoTitle, sourceCode, nextIndex);
-    }
-}
-
-// 处理播放器加载错误
-function handlePlayerError() {
-    // hideLoading and showToast are assumed to be global or in ui.js
-    if (typeof hideLoading === 'function') hideLoading(); else console.log("Loading complete (error).");
-    if (typeof showToast === 'function') showToast('视频播放加载失败，请尝试其他视频源', 'error'); else console.error('Player load error.');
 }

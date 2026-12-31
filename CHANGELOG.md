@@ -1,5 +1,35 @@
 # 更新记录
 
+## 1.1.37
+
+- [Windows 与 Android 更新说明](docs/release-1.1.37.md) · [GitHub 下载](https://github.com/KennysPan/KennysVideo/releases/tag/v1.1.37) · [Gitee 下载](https://gitee.com/kennysPan/kennys-video/releases/tag/v1.1.37)
+- 在「最近搜索」中点击关键词旁的 × 即可删除单条记录，刷新或从播放器返回时不会自动恢复。
+- Windows 支持用 Tab 选中删除按钮，再按 Enter 或空格删除。Android 扩大了删除按钮的触控区域。
+
+## 1.1.18 至 1.1.36
+
+| 版本 | 主要变化 |
+| --- | --- |
+| [1.1.36](docs/release-1.1.36.md) | 修复手机滑动后倍速无法恢复的问题，完善全屏选集、手势和键盘操作。 |
+| [1.1.35](docs/release-1.1.35.md) | 限制并发搜索请求，切换关键词后停止过时的分页与近似搜索。 |
+| [1.1.34](docs/release-1.1.34.md) | 分批展示搜索结果，改进静态分享页解析与 MP4 播放。 |
+| [1.1.33](docs/release-1.1.33.md) | 数据源列表背景跟随当前主题。 |
+| [1.1.32](docs/release-1.1.32.md) | 完善配置导入导出与主题迁移。 |
+| [1.1.31](docs/release-1.1.31.md) | 加入主题配色，导出格式改为 `.KennysVideo`，兼容旧版 JSON。 |
+| [1.1.30](docs/release-1.1.30.md) | 调整底部导航按钮的焦点样式。 |
+| [1.1.29](docs/release-1.1.29.md) | 精简赞助界面，改进 Windows 安装流程。 |
+| [1.1.28](docs/release-1.1.28.md) | 确认使用声明后展示赞助列表。 |
+| [1.1.27](docs/release-1.1.27.md) | 从播放器返回时恢复搜索结果与滚动位置。 |
+| [1.1.26](docs/release-1.1.26.md) | 调整播放器返回键、品牌标志与页脚布局。 |
+| [1.1.25](docs/release-1.1.25.md) | 在设置中增加赞助列表。 |
+| [1.1.24](docs/release-1.1.24.md) | Windows 更新时沿用原安装目录。 |
+| [1.1.23](docs/release-1.1.23.md) | 从同一来源继续上次观看的剧集和进度。 |
+| [1.1.22](docs/release-1.1.22.md) | 默认启用豆瓣 API 模式，保留后续手动选择。 |
+| [1.1.21](docs/release-1.1.21.md) | 选集列表显示来源提供的剧集名称。 |
+| [1.1.20](docs/release-1.1.20.md) | 增加手机播放手势、电脑快捷键和分平台更新说明。 |
+| [1.1.19](docs/release-1.1.19.md) | Windows 与 Android 统一版本号，使用同一份发行公告。 |
+| [1.1.18](docs/android-1.1.18-validation.md) | Android 版加入独立的应用内更新通道。 |
+
 ## 1.1.17 · 2026-10-22
 
 - 更新下载进度条改为青蓝渐变填充、深色圆角轨道，优化版本号、来源、百分比和文件大小的排版，适配窄窗口与减少动画偏好。

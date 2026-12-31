@@ -17,6 +17,7 @@ from email.utils import formataddr
 from pathlib import Path
 from contextlib import contextmanager
 from email_template import render_feedback
+import admin
 
 LOG = logging.getLogger('kennysvideo.feedback')
 API_PATH = '/api/kennysvideo/feedback'
@@ -50,6 +51,12 @@ class Feedback:
                 CREATE INDEX IF NOT EXISTS reports_ip_created ON reports(ip_hash, created);
                 CREATE INDEX IF NOT EXISTS reports_due ON reports(state, next_attempt);
             ''')
+            db.execute('BEGIN IMMEDIATE')
+            columns = {row['name'] for row in db.execute('PRAGMA table_info(reports)')}
+            for name, declaration in [('source_ip', 'TEXT'), ('device_hash', 'TEXT'), ('category', "TEXT NOT NULL DEFAULT 'unreviewed'")]:
+                if name not in columns:
+                    db.execute(f'ALTER TABLE reports ADD COLUMN {name} {declaration}')
+            admin.initialize(db)
 
     @contextmanager
     def connect(self):
@@ -68,7 +75,7 @@ class Feedback:
 
     @classmethod
     def validate(cls, body):
-        expected = {'request_id', 'title', 'description', 'steps', 'reply_email', 'version', 'platform'}
+        expected = {'request_id', 'title', 'description', 'steps', 'reply_email', 'version', 'platform', 'device_id', 'privacy_version'}
         if not isinstance(body, dict) or set(body) - expected:
             raise ValueError('Invalid fields')
         result = {}
@@ -88,7 +95,23 @@ class Feedback:
         if not isinstance(identifier, str) or str(uuid.UUID(identifier)) != identifier:
             raise ValueError('Invalid request id')
         result['request_id'] = identifier
+        if 'device_id' in body or 'privacy_version' in body:
+            device = body.get('device_id')
+            if type(body.get('privacy_version')) is not int or body['privacy_version'] != 2 or not isinstance(device, str) or str(uuid.UUID(device)) != device:
+                raise ValueError('Invalid device disclosure')
+            result['device_id'] = device
+            result['privacy_version'] = 2
         return result
+
+    def keyed_hash(self, scope, value):
+        return hmac.new(self.config['IP_HASH_KEY'].encode(), (scope + ':' + value).encode(), hashlib.sha256).hexdigest()
+
+    @staticmethod
+    def client_ip(environ):
+        ip = environ.get('REMOTE_ADDR', '')
+        if ip in ('127.0.0.1', '::1') and environ.get('HTTP_X_REAL_IP'):
+            ip = environ['HTTP_X_REAL_IP']
+        return str(ipaddress.ip_address(ip))
 
     def enqueue(self, body, ip):
         body = self.validate(body)
@@ -96,9 +119,15 @@ class Feedback:
         encoded = json.dumps(body, ensure_ascii=False, sort_keys=True)
         digest = hashlib.sha256(encoded.encode()).hexdigest()
         ip_hash = hmac.new(self.config['IP_HASH_KEY'].encode(), str(ipaddress.ip_address(ip)).encode(), hashlib.sha256).hexdigest()
+        device_hash = self.keyed_hash('device', body['device_id']) if body.get('device_id') else None
         with self.connect() as db:
             db.execute('BEGIN IMMEDIATE')
             db.execute('DELETE FROM reports WHERE created < ?', (now - 30 * 86400,))
+            admin.purge(db, now)
+            if device_hash:
+                ban = db.execute('SELECT until FROM device_bans WHERE device_hash=? AND until>?', (device_hash, now)).fetchone()
+                if ban:
+                    return 423, {'success': False, 'code': 'device_blocked', 'blocked_until': ban['until']}
             previous = db.execute('SELECT digest, state FROM reports WHERE id=?', (body['request_id'],)).fetchone()
             if previous:
                 if previous['digest'] != digest:
@@ -111,10 +140,21 @@ class Feedback:
                 return 429, {'success': False, 'code': 'rate_limited'}
             if pending >= 1000:
                 return 503, {'success': False, 'code': 'queue_full'}
-            db.execute('INSERT INTO reports(id,digest,body,ip_hash,created,state,next_attempt) VALUES(?,?,?,?,?,?,?)', (body['request_id'], digest, encoded, ip_hash, now, 'queued', now))
+            # Device identity is persisted only as a keyed hash, never in report text or email.
+            stored_body = dict(body)
+            stored_body.pop('device_id', None)
+            stored = json.dumps(stored_body, ensure_ascii=False, sort_keys=True)
+            db.execute('INSERT INTO reports(id,digest,body,ip_hash,created,state,next_attempt,source_ip,device_hash) VALUES(?,?,?,?,?,?,?,?,?)', (body['request_id'], digest, stored, ip_hash, now, 'queued', now, str(ipaddress.ip_address(ip)) if device_hash else None, device_hash))
         return 202, {'success': True, 'report_id': body['request_id'], 'status': 'queued'}
 
     def application(self, environ, start_response):
+        if environ.get('PATH_INFO', '') == admin.PREFIX or environ.get('PATH_INFO', '').startswith(admin.PREFIX + '/'):
+            try:
+                return admin.handle(self, environ, start_response)
+            except (sqlite3.Error, OSError):
+                LOG.error('Admin storage unavailable')
+                start_response('503 Service Unavailable', [('Content-Type', 'application/json'), ('Cache-Control', 'no-store')])
+                return [b'{"success":false,"code":"storage_unavailable"}']
         origin = environ.get('HTTP_ORIGIN', '')
         headers = [('Content-Type', 'application/json; charset=utf-8'), ('Cache-Control', 'no-store'), ('X-Content-Type-Options', 'nosniff'), ('Vary', 'Origin')]
         def respond(status, body):
@@ -122,7 +162,7 @@ class Feedback:
                 headers.append(('Access-Control-Allow-Origin', origin))
             if status == 429:
                 headers.append(('Retry-After', '900'))
-            start_response(f'{status} ' + {200: 'OK', 202: 'Accepted', 204: 'No Content', 400: 'Bad Request', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed', 409: 'Conflict', 413: 'Payload Too Large', 415: 'Unsupported Media Type', 429: 'Too Many Requests', 503: 'Service Unavailable'}[status], headers)
+            start_response(f'{status} ' + {200: 'OK', 202: 'Accepted', 204: 'No Content', 400: 'Bad Request', 403: 'Forbidden', 404: 'Not Found', 405: 'Method Not Allowed', 409: 'Conflict', 413: 'Payload Too Large', 415: 'Unsupported Media Type', 423: 'Locked', 429: 'Too Many Requests', 503: 'Service Unavailable'}[status], headers)
             return [json.dumps(body, ensure_ascii=False).encode()] if status != 204 else [b'']
         if origin and origin not in self.origins:
             return respond(403, {'success': False, 'code': 'origin_not_allowed'})
@@ -152,9 +192,7 @@ class Feedback:
             if len(data) != length:
                 return respond(400, {'success': False})
             # Trust X-Real-IP only from the configured local reverse proxy.
-            ip = environ.get('REMOTE_ADDR', '')
-            if ip in ('127.0.0.1', '::1') and environ.get('HTTP_X_REAL_IP'):
-                ip = environ['HTTP_X_REAL_IP']
+            ip = self.client_ip(environ)
             status, result = self.enqueue(json.loads(data), ip)
             return respond(status, result)
         except (ValueError, TypeError, UnicodeError, RecursionError):
@@ -223,4 +261,5 @@ if __name__ == '__main__':
         service.deliver_one()
         with service.connect() as db:
             db.execute('DELETE FROM reports WHERE created<?', (time.time() - 30 * 86400,))
+            admin.purge(db, time.time())
         time.sleep(2)

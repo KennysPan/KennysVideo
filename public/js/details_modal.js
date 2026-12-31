@@ -124,7 +124,31 @@ async function showDetails(id, vod_name, sourceCode) {
         
         if (parsedEpisodes.length > 0) {
             currentEpisodes = parsedEpisodes.map(ep => ep.url); // currentEpisodes from app_globals.js
+            currentEpisodeNames = parsedEpisodes.map(ep => ep.name || '');
+            localStorage.setItem('currentEpisodeNames', JSON.stringify(currentEpisodeNames));
             episodesReversed = false; // episodesReversed from app_globals.js
+            // Open the player directly; resume only a matching provider/URL record.
+            if (typeof playVideo === 'function') {
+                let history = [];
+                try { history = JSON.parse(localStorage.getItem('viewingHistory') || '[]'); } catch {}
+                if (!Array.isArray(history)) history = [];
+                const saved = history.find(item => item.title === currentVideoTitle && (
+                    item.sourceCode === sourceCode ||
+                    currentEpisodes.includes(item.directVideoUrl || item.url) ||
+                    (item.sourceName && item.sourceName === sourceNameDisplay)
+                ));
+                let index = saved ? Math.trunc(Number(saved.episodeIndex)) || 0 : 0;
+                if(saved) {
+                    let savedUrl=saved.directVideoUrl || saved.url;
+                    try { savedUrl=new URL(saved.url,location.href).searchParams.get('url') || savedUrl; } catch {}
+                    const found=currentEpisodes.indexOf(savedUrl);
+                    if(found>=0) index=found;
+                }
+                index=Math.max(0,Math.min(index,currentEpisodes.length-1));
+                const position = Number(saved?.playbackPosition);
+                playVideo(currentEpisodes[index],currentVideoTitle,sourceCode,index,Number.isFinite(position) ? Math.max(0,position) : 0,sourceNameDisplay);
+                return;
+            }
             modalContent.innerHTML = `
                 <div class="flex justify-end mb-2">
                     <button onclick="toggleEpisodeOrder('${sourceCode}')" class="px-4 py-1 bg-[#222] hover:bg-[#333] border border-[#333] rounded-lg transition-colors flex items-center space-x-1">
@@ -178,7 +202,7 @@ function renderEpisodes(vodName, sourceCode, parsedEpisodesArray) {
 
         const playAction = `if(typeof playVideo === 'function') playVideo(${JSON.stringify(episodeData.url || '')},${JSON.stringify(vodName || '')},${JSON.stringify(sourceCode)},${realIndex})`;
         
-        const displayEpisodeText = `第${loopIndex + 1}集`;
+        const displayEpisodeText = escapeDetailHtml(episodeData.name || `第${realIndex + 1}集`);
         const tooltipText = escapeDetailHtml(episodeData.name || displayEpisodeText);
         
         // playVideo is expected to be in player_navigation.js
@@ -220,8 +244,8 @@ function toggleEpisodeOrder(sourceCode) {
         // A quick fix: re-parse from currentEpisodes if names are needed, or simplify renderEpisodes.
         // For now, it will re-render using currentEpisodes (URLs) and generate "第X集" as names.
         
-        // Re-creating a simplified parsedEpisodes from currentEpisodes for rendering purposes
-        const tempParsedEpisodes = currentEpisodes.map((url, index) => ({ name: `第 ${index + 1} 集`, url: url }));
+        // Re-create the provider-labelled episode objects when changing order.
+        const tempParsedEpisodes = currentEpisodes.map((url, index) => ({ name: currentEpisodeNames?.[index] || `第 ${index + 1} 集`, url }));
         episodesGrid.innerHTML = renderEpisodes(currentVideoTitle, sourceCode, tempParsedEpisodes);
     }
     

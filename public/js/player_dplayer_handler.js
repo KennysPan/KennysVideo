@@ -1,398 +1,190 @@
 // DPlayer Handler Logic
 
-// Assumes dp, currentHls, adFilteringEnabled, autoplayEnabled, currentVideoUrl, 
-// currentVideoTitle, currentEpisodeIndex, currentEpisodes,
-// isUserSeeking, videoHasEnded, userClickedPosition are global (from player_vars.js)
-// Assumes showError, showPositionRestoreHint, setupProgressBarPreciseClicks, saveToHistory, 
-// startProgressSaveInterval, setupLongPressSpeedControl, playNextEpisode are global or imported.
+function setupPlayerBrandPlaceholder(player) {
+    const brand = document.createElement('div');
+    brand.className = 'player-brand-placeholder';
+    brand.setAttribute('aria-hidden', 'true');
+    brand.innerHTML = '<img src="image/kennys-logo.png" alt=""><div><strong>KennysVideo</strong><small>自由观影，畅享精彩</small></div>';
+    player.container.appendChild(brand);
+    const hide = () => { brand.hidden = true; };
+    player.on('loadeddata', hide);
+    player.on('playing', hide);
+    if (player.video.readyState >= 2) hide();
+    return brand;
+}
 
-function initPlayer(videoUrl, sourceCode) {
-    if (!videoUrl) return;
+// Keep one video element across episodes. The generation protects against
+// delayed source resolution and HLS callbacks from a previous selection.
+let playbackLoadGeneration = 0;
+let loadingTimer;
+let readyGeneration = 0;
 
-    let dplayerErrorTimeout = null;
-    let hlsPlaybackStarted = false; 
-    let errorDisplayedGlobal = false;
+function failPlayback(message) {
+    clearTimeout(loadingTimer);
+    dp?.pause();
+    dp?.container.querySelector('.player-resume')?.remove();
+    showError(message);
+}
 
-    hlsPlaybackStarted = false; errorDisplayedGlobal = false;
-    document.getElementById('error').style.display = 'none';
-    const loadingDivInit = document.getElementById('loading');
-    if(loadingDivInit) {
-        loadingDivInit.style.display = 'flex';
-        // Ensure only spinner is shown initially
-        loadingDivInit.innerHTML = `<div class="loading-spinner"></div>`; 
+function attachHls(video) {
+    const generation = playbackLoadGeneration;
+    if (!Hls.isSupported()) {
+        if (video.canPlayType('application/vnd.apple.mpegurl')) return;
+        throw new Error('当前设备无法播放此视频格式，请切换视频源');
     }
-
     const hlsConfig = {
         debug: false,
         loader: adFilteringEnabled ? CustomHlsJsLoader : Hls.DefaultConfig.loader,
         enableWorker: true, lowLatencyMode: false, backBufferLength: 90,
         maxBufferLength: 30, maxMaxBufferLength: 60, maxBufferSize: 30 * 1000 * 1000,
-        maxBufferHole: 0.5, fragLoadingMaxRetry: 6, fragLoadingMaxRetryTimeout: 64000,
-        fragLoadingRetryDelay: 1000, manifestLoadingMaxRetry: 3, manifestLoadingRetryDelay: 1000,
-        levelLoadingMaxRetry: 4, levelLoadingRetryDelay: 1000, startLevel: -1,
+        maxBufferHole: 0.5, fragLoadingMaxRetry: 2, fragLoadingMaxRetryTimeout: 8000,
+        fragLoadingTimeOut: 15000, manifestLoadingTimeOut: 10000, levelLoadingTimeOut: 10000,
+        fragLoadingRetryDelay: 1000, manifestLoadingMaxRetry: 1, manifestLoadingRetryDelay: 1000,
+        levelLoadingMaxRetry: 2, levelLoadingRetryDelay: 1000, startLevel: -1,
         abrEwmaDefaultEstimate: 500000, abrBandWidthFactor: 0.95, abrBandWidthUpFactor: 0.7,
         abrMaxWithRealBitrate: true, stretchShortVideoTrack: true, appendErrorMaxRetry: 5,
         liveSyncDurationCount: 3, liveDurationInfinity: false
     };
-    
-    dp = new DPlayer({
-        container: document.getElementById('player'),
-        autoplay: true, theme: '#38bdf8', preload: 'auto', loop: false, lang: 'zh-cn',
-        hotkey: true, mutex: true, volume: 0.7, screenshot: true, 
-        preventClickToggle: false, airplay: true, chromecast: true,
-        contextmenu: [
-            { text: '关于 LibreTV', link: 'https://github.com/LibreSpark/LibreTV' },
-            { text: '问题反馈', click: () => window.open('https://github.com/LibreSpark/LibreTV/issues', '_blank') }
-        ],
-        video: {
-            url: videoUrl,
-            type: 'hls',
-            pic: 'image/nomedia.svg',
-            customType: {
-                hls: function(videoElement, playerInstance) { // Corrected parameters for DPlayer customType
-                    if (currentHls && currentHls.destroy) { 
-                        try { currentHls.destroy(); } catch (e) { console.warn('销毁旧HLS实例出错:', e); }
-                    }
-                    const hls = new Hls(hlsConfig); 
-                    currentHls = hls;
-                    let errorCount = 0;
-                    let bufferAppendErrorCount = 0;
-                    
-                    videoElement.addEventListener('playing', function() {
-                        hlsPlaybackStarted = true; 
-                        errorDisplayedGlobal = false;
-                        document.getElementById('loading').style.display = 'none';
-                        document.getElementById('error').style.display = 'none';
-                        if (dplayerErrorTimeout) { clearTimeout(dplayerErrorTimeout); dplayerErrorTimeout = null; }
-                    });
-                    videoElement.addEventListener('timeupdate', function() { 
-                        if (videoElement.currentTime > 1) {
-                            document.getElementById('error').style.display = 'none';
-                        } 
-                    });
-
-                    hls.loadSource(videoElement.src); // Use videoElement.src
-                    hls.attachMedia(videoElement);
-                    
-                    const sourceElementForAirplay = document.createElement('source'); 
-                    sourceElementForAirplay.src = videoUrl; 
-                    videoElement.appendChild(sourceElementForAirplay); 
-                    videoElement.disableRemotePlayback = false;
-                    
-                    hls.on(Hls.Events.MANIFEST_PARSED, function() { 
-                        if (autoplayEnabled) {
-                           videoElement.play().catch(e => console.warn('自动播放被阻止:', e));
-                        }
-                    });
-                    
-                    hls.on(Hls.Events.ERROR, function(event, data) { 
-                        console.log('HLS事件:', event, '数据:', data);
-                        errorCount++;
-                        if (data.details === 'bufferAppendError') {
-                            bufferAppendErrorCount++;
-                            console.warn(`bufferAppendError 发生 ${bufferAppendErrorCount} 次`);
-                            if (hlsPlaybackStarted) {
-                                console.log('视频已在播放中，忽略bufferAppendError');
-                                return;
-                            }
-                            if (bufferAppendErrorCount >= 3) {
-                                hls.recoverMediaError();
-                            }
-                        }
-                        if (data.fatal && !hlsPlaybackStarted) {
-                            console.error('致命HLS错误:', data);
-                            switch(data.type) {
-                                case Hls.ErrorTypes.NETWORK_ERROR:
-                                    console.log("尝试恢复网络错误");
-                                    hls.startLoad(); 
-                                    break;
-                                case Hls.ErrorTypes.MEDIA_ERROR:
-                                    console.log("尝试恢复媒体错误");
-                                    hls.recoverMediaError(); 
-                                    break;
-                                default:
-                                    if (errorCount > 3 && !errorDisplayedGlobal) {
-                                        showError('视频加载失败，可能是格式不兼容或源不可用 (HLS error)');
-                                    }
-                                    break;
-                            }
-                        }
-                    });
-                    hls.on(Hls.Events.FRAG_LOADED, () => { document.getElementById('loading').style.display = 'none'; });
-                    hls.on(Hls.Events.LEVEL_LOADED, () => { document.getElementById('loading').style.display = 'none'; });
-                }
-            } // Explicitly no comma after customType if it's the last property of video
-        } // Explicitly no comma after video if it's the last property of DPlayer options
+    const hls = currentHls = new Hls(hlsConfig);
+    let recoveredMedia = false;
+    let recoveredNetwork = false;
+    hls.on(Hls.Events.ERROR, (_, error) => {
+        if (!error.fatal || generation !== playbackLoadGeneration || hls !== currentHls) return;
+        if (error.type === Hls.ErrorTypes.MEDIA_ERROR && !recoveredMedia) {
+            recoveredMedia = true;
+            hls.recoverMediaError();
+        } else if (error.type === Hls.ErrorTypes.NETWORK_ERROR && !recoveredNetwork && mediaReady) {
+            recoveredNetwork = true;
+            hls.startLoad(video.currentTime);
+        } else {
+            failPlayback(error.type === Hls.ErrorTypes.NETWORK_ERROR
+                ? '视频源连接失败，请检查网络或切换视频源'
+                : '视频解码失败，请重试或切换视频源');
+        }
     });
+    hls.loadSource(video.src);
+    hls.attachMedia(video);
+}
 
-    
-    dp.on('loadedmetadata', function() {
-        hlsPlaybackStarted = true; errorDisplayedGlobal = false;
-        if (dplayerErrorTimeout) { clearTimeout(dplayerErrorTimeout); dplayerErrorTimeout = null; }
+function createPlayer(source) {
+    const theme = getComputedStyle(document.documentElement).getPropertyValue('--primary-color').trim();
+    const player = dp = new DPlayer({
+        container: document.getElementById('player'),
+        autoplay: false, theme: theme || '#38bdf8', preload: 'auto', loop: false, lang: 'zh-cn',
+        hotkey: false, mutex: true, volume: 0.7, screenshot: true,
+        airplay: true, chromecast: true, playbackSpeed: [0.5, 0.75, 1, 1.25, 1.5, 1.75, 2, 3],
+        contextmenu: [
+            {text: '关于 KennysVideo', link: 'https://github.com/KennysPan/KennysVideo'},
+            {text: '问题反馈', click: () => openBugReport()}
+        ],
+        video: {...source, customType: {hls: attachHls}}
+    });
+    const video = player.video;
+    video.playsInline = true;
+    const brand = setupPlayerBrandPlaceholder(player);
+    player.container.append(document.getElementById('loading'), document.getElementById('error'));
+    const loaded = () => {
+        if (readyGeneration !== playbackLoadGeneration || video.readyState < 2) return;
+        clearTimeout(loadingTimer);
+        brand.hidden = true;
         document.getElementById('loading').style.display = 'none';
         document.getElementById('error').style.display = 'none';
+    };
+    let lastSave = 0;
+    player.on('loadedmetadata', () => {
+        if (readyGeneration !== playbackLoadGeneration || video.readyState < 1) return;
+        if (mediaReady) return;
+        mediaReady = true;
+        if (currentEpisodes.length === 1 && video.videoWidth && video.videoHeight) {
+            document.getElementById('singleVideoSize').textContent = video.videoWidth + ' × ' + video.videoHeight;
+        }
+        lastSave = Date.now();
+        const position = readSavedPosition(video.duration);
+        if (position > 0) {
+            video.currentTime = position;
+            showPositionRestoreHint(player, position);
+        }
+        saveCurrentProgress();
+    });
+    player.on('loadeddata', loaded);
+    player.on('playing', () => {
         videoHasEnded = false;
-
-        const urlParams = new URLSearchParams(window.location.search);
-        const savedPosition = parseInt(urlParams.get('position') || '0');
-        if (savedPosition > 10 && dp && dp.video && dp.video.duration > 0 && savedPosition < dp.video.duration - 2) {
-            dp.seek(savedPosition); 
-            if(typeof showPositionRestoreHint === 'function') showPositionRestoreHint(savedPosition);
-        } else {
-            try {
-                const progressKey = 'videoProgress_' + currentVideoUrl;
-                const progressStr = localStorage.getItem(progressKey);
-                if (progressStr && dp && dp.video && dp.video.duration > 0) {
-                    const progress = JSON.parse(progressStr);
-                    if (progress && typeof progress.position === 'number' && progress.position > 10 && progress.position < dp.video.duration - 2) {
-                        dp.seek(progress.position); 
-                        if(typeof showPositionRestoreHint === 'function') showPositionRestoreHint(progress.position);
-                    }
-                }
-            } catch (e) { /* ignore */ }
+        loaded();
+    });
+    player.on('pause', saveCurrentProgress);
+    player.on('seeked', () => {
+        if (video.paused && !video.ended) saveCurrentProgress();
+    });
+    player.on('timeupdate', () => {
+        if (!mediaReady || video.paused || Date.now() - lastSave < 5000) return;
+        lastSave = Date.now();
+        saveCurrentProgress();
+    });
+    player.on('ended', () => {
+        if (!mediaReady || videoHasEnded || player.setting.loop || video.loop || !video.ended) return;
+        videoHasEnded = true;
+        saveCurrentProgress();
+        if (autoplayEnabled && currentEpisodeIndex + 1 < currentEpisodes.length) playNextEpisode();
+        else player.controller.show();
+    });
+    player.on('error', () => {
+        if (readyGeneration === playbackLoadGeneration && !currentHls && video.error) {
+            failPlayback('视频无法播放，请重试或切换视频源');
         }
-        
-        // Enhanced autoplay logic
-        if (autoplayEnabled && dp && dp.video && dp.video.paused) {
-            console.log('[PlayerJS] loadedmetadata: Attempting dp.play() due to autoplayEnabled.');
-            dp.play().catch(e => {
-                console.warn("Autoplay attempt on loadedmetadata failed. This might be due to browser policy requiring user interaction.", e);
-                // Optionally, you could show a "Click to play" button if autoplay is blocked.
-            });
-        }
-
-        if(typeof setupProgressBarPreciseClicks === 'function') setupProgressBarPreciseClicks();
-        setTimeout(saveToHistory, 3000);
-        startProgressSaveInterval();
+    });
+    player.on('destroy', () => {
+        clearTimeout(loadingTimer);
+        ++playbackLoadGeneration;
+        currentHls?.destroy();
+        currentHls = null;
     });
 
-    dp.on('error', function() { /* ... DPlayer error handling ... */ });
+    setupPlayerFullscreen(player);
+    setupPlayerControls(player);
     setupLongPressSpeedControl();
-    dp.on('seeking', function() { /* ... seeking logic ... */ });
-    dp.on('seeked', function() { /* ... seeked logic ... */ });
-    dp.on('ended', function() { /* ... ended logic ... */ });
-    dp.on('timeupdate', function() { if (dp.video && dp.duration > 0 && isUserSeeking && dp.video.currentTime > dp.video.duration * 0.95) videoHasEnded = false; });
-    dp.on('playing', () => { if(dp.video) dp.video.addEventListener('dblclick', () => dp.fullScreen.toggle()); });
+    setupPlayerInteractions(player);
+}
 
-    // Function to add custom video view mode settings
-    function addCustomVideoViewSettings(playerInstance) {
-        if (!playerInstance || !playerInstance.template || !playerInstance.template.settingBox) {
-            console.warn('DPlayer instance or template not ready for custom settings.');
-            return;
-        }
-
-        const originPanel = playerInstance.template.settingBox.querySelector('.dplayer-setting-origin-panel');
-        if (!originPanel) {
-            console.warn('DPlayer setting origin panel not found.');
-            return;
-        }
-
-        const videoElement = playerInstance.video;
-        let currentVideoMode = localStorage.getItem('dplayer-video-mode') || 'contain';
-        let currentVideoOffsetY = localStorage.getItem('dplayer-video-offset-y') || '0%';
-        let isInOffsetSubmenu = false; // State to track if offset submenu is active
-
-        const applyVideoStyles = () => {
-            videoElement.style.objectFit = currentVideoMode;
-            videoElement.style.objectPosition = (currentVideoMode === 'cover') ? `50% calc(50% + ${currentVideoOffsetY})` : '50% 50%';
-            videoElement.style.width = '100%';
-            videoElement.style.height = '100%';
-        };
-
-        const videoModeSettingItems = [];
-        const videoOffsetYSettingItems = [];
-        let backButtonFromOffsetMenu;
-
-        const createSettingItem = (label, actionOrMode, type, value = null) => {
-            const item = document.createElement('div');
-            item.classList.add('dplayer-setting-item');
-            
-            const labelSpan = document.createElement('span');
-            labelSpan.classList.add('dplayer-label');
-            labelSpan.textContent = label;
-            item.appendChild(labelSpan);
-
-            const toggleDiv = document.createElement('div');
-            toggleDiv.classList.add('dplayer-toggle');
-            item.appendChild(toggleDiv);
-
-            switch (type) {
-                case 'mode':
-                    item.classList.add(`dplayer-setting-video-mode-${actionOrMode}`);
-                    item.addEventListener('click', () => {
-                        currentVideoMode = actionOrMode;
-                        localStorage.setItem('dplayer-video-mode', currentVideoMode);
-                        if (currentVideoMode !== 'cover') {
-                            currentVideoOffsetY = '0%'; // Reset offset if not cover
-                            localStorage.setItem('dplayer-video-offset-y', currentVideoOffsetY);
-                        }
-                        applyVideoStyles();
-                        updateActiveStates();
-                        if (playerInstance.setting && typeof playerInstance.setting.hide === 'function') {
-                            playerInstance.setting.hide();
-                        }
-                    });
-                    break;
-                case 'mode-with-submenu': // For "画面裁剪"
-                    item.classList.add(`dplayer-setting-video-mode-${actionOrMode}`);
-                    item.addEventListener('click', () => {
-                        currentVideoMode = actionOrMode; // Set mode to cover
-                        localStorage.setItem('dplayer-video-mode', currentVideoMode);
-                        applyVideoStyles(); // Apply style immediately
-                        isInOffsetSubmenu = true;
-                        updateActiveStates(); // This will now show submenu items
-                    });
-                    break;
-                case 'offset':
-                    item.classList.add('dplayer-setting-video-offset-y');
-                    item.dataset.offsetValue = value;
-                    item.addEventListener('click', () => {
-                        currentVideoOffsetY = value;
-                        localStorage.setItem('dplayer-video-offset-y', currentVideoOffsetY);
-                        applyVideoStyles();
-                        updateActiveStates();
-                        // No hiding of panel, allow multiple offset selections
-                    });
-                    break;
-                case 'back':
-                    item.classList.add('dplayer-setting-back-button');
-                    item.addEventListener('click', () => {
-                        isInOffsetSubmenu = false;
-                        updateActiveStates();
-                    });
-                    // No toggle for back button, but keep div for layout consistency
-                    toggleDiv.style.display = 'none'; 
-                    // Add an arrow or "Back" text to labelSpan for clarity if needed
-                    labelSpan.innerHTML = `← ${label}`;
-                    break;
-            }
-            return item;
-        };
-        
-        // Create main mode items
-        const mainModeOptions = [
-            { label: playerInstance.tran('默认模式') || '默认模式', mode: 'contain', type: 'mode' },
-            { label: playerInstance.tran('画面裁剪') || '画面裁剪', mode: 'cover', type: 'mode-with-submenu' },
-            { label: playerInstance.tran('画面拉伸') || '画面拉伸', mode: 'fill', type: 'mode' }
-        ];
-
-        mainModeOptions.forEach(opt => {
-            const newItem = createSettingItem(opt.label, opt.mode, opt.type);
-            originPanel.appendChild(newItem);
-            videoModeSettingItems.push(newItem);
-        });
-
-        // Create Back button for offset submenu (initially hidden)
-        backButtonFromOffsetMenu = createSettingItem(playerInstance.tran('返回') || '返回', null, 'back');
-        backButtonFromOffsetMenu.style.display = 'none';
-        originPanel.appendChild(backButtonFromOffsetMenu);
-
-        // Create Vertical Offset Label (initially hidden, part of submenu)
-        const offsetYLabel = createSettingItem(playerInstance.tran('垂直偏移') || '垂直偏移', null, 'offset-label');
-        offsetYLabel.style.display = 'none';
-        // For label, we don't want click events or toggle
-        offsetYLabel.classList.add('dplayer-setting-offset-label'); // For specific styling
-        offsetYLabel.querySelector('.dplayer-toggle').style.display = 'none';
-        offsetYLabel.replaceWith(offsetYLabel.cloneNode(true)); // Break event listener
-        originPanel.appendChild(offsetYLabel);
-        videoOffsetYSettingItems.push(offsetYLabel);
-
-
-        const offsets = [
-            { label: '+50%', value: '50%' }, { label: '+40%', value: '40%' },
-            { label: '+30%', value: '30%' }, { label: '+20%', value: '20%' },
-            { label: '+10%', value: '10%' }, { label: '0%', value: '0%' },
-            { label: '-10%', value: '-10%' }, { label: '-20%', value: '-20%' },
-            { label: '-30%', value: '-30%' }, { label: '-40%', value: '-40%' },
-            { label: '-50%', value: '-50%' }
-        ];
-
-        offsets.forEach(offset => {
-            const newItem = createSettingItem(offset.label, null, 'offset', offset.value);
-            newItem.style.display = 'none'; // Initially hidden, part of submenu
-            originPanel.appendChild(newItem);
-            videoOffsetYSettingItems.push(newItem);
-        });
-        
-        function updateActiveStates() {
-            if (isInOffsetSubmenu) {
-                // In offset submenu: hide main modes, show back button and offset items
-                videoModeSettingItems.forEach(item => item.style.display = 'none');
-                backButtonFromOffsetMenu.style.display = 'flex';
-                videoOffsetYSettingItems.forEach(item => {
-                    item.style.display = item.classList.contains('dplayer-setting-offset-label') ? 'block' : 'flex';
-                    if (item.classList.contains('dplayer-setting-video-offset-y')) {
-                        const itemOffsetValue = item.dataset.offsetValue;
-                        const toggleDiv = item.querySelector('.dplayer-toggle');
-                        if (itemOffsetValue === currentVideoOffsetY) {
-                            item.classList.add('dplayer-setting-item-active');
-                            if (toggleDiv) { toggleDiv.innerHTML = '✓'; toggleDiv.style.color = playerInstance.options.theme || '#fff'; }
-                        } else {
-                            item.classList.remove('dplayer-setting-item-active');
-                            if (toggleDiv) toggleDiv.innerHTML = '';
-                        }
-                    }
-                });
-            } else {
-                // In main settings menu: show main modes, hide back button and offset items
-                videoModeSettingItems.forEach(item => {
-                    item.style.display = 'flex';
-                    const itemMode = item.classList.contains('dplayer-setting-video-mode-contain') ? 'contain' :
-                                     item.classList.contains('dplayer-setting-video-mode-cover') ? 'cover' : 
-                                     item.classList.contains('dplayer-setting-video-mode-fill') ? 'fill' : null;
-                    const toggleDiv = item.querySelector('.dplayer-toggle');
-                    if (itemMode === currentVideoMode) {
-                        item.classList.add('dplayer-setting-item-active');
-                        if (toggleDiv) { toggleDiv.innerHTML = '✓'; toggleDiv.style.color = playerInstance.options.theme || '#fff'; }
-                    } else {
-                        item.classList.remove('dplayer-setting-item-active');
-                        if (toggleDiv) toggleDiv.innerHTML = '';
-                    }
-                    // Add arrow for submenu indication on "画面裁剪"
-                    if (itemMode === 'cover' && toggleDiv) {
-                        toggleDiv.innerHTML = item.classList.contains('dplayer-setting-item-active') ? '✓ >' : '>';
-                    }
-                });
-                backButtonFromOffsetMenu.style.display = 'none';
-                videoOffsetYSettingItems.forEach(item => item.style.display = 'none');
-            }
-        }
-        
-        applyVideoStyles(); 
-        updateActiveStates();
-
-        const translations = {
-            'zh-cn': { '默认模式': '默认模式', '画面裁剪': '画面裁剪', '画面拉伸': '画面拉伸', '垂直偏移': '垂直偏移', '返回': '返回' },
-            'zh-tw': { '默认模式': '默認模式', '画面裁剪': '畫面裁剪', '画面拉伸': '畫面拉伸', '垂直偏移': '垂直偏移', '返回': '返回' }
-        };
-        const lang = playerInstance.options.lang;
-        if (translations[lang]) {
-            for (const key in translations[lang]) {
-                if (!c[lang][key]) { 
-                    c[lang][key] = translations[lang][key];
-                }
-            }
-        }
+async function initPlayer(videoUrl) {
+    if (!videoUrl) return;
+    const generation = ++playbackLoadGeneration;
+    mediaReady = false;
+    videoHasEnded = false;
+    clearTimeout(loadingTimer);
+    if (dp) {
+        dp.container.dispatchEvent(new Event('player-source-change'));
+        dp.pause();
+        currentHls?.destroy();
+        currentHls = null;
+        dp.video.removeAttribute('src');
+        dp.video.load();
+        dp.bar.set('played', 0, 'width');
+        dp.bar.set('loaded', 0, 'width');
+        dp.container.querySelector('.player-brand-placeholder').hidden = false;
+        dp.container.querySelector('.dplayer-notice')?.classList.remove('dplayer-notice-show');
     }
-
-    dp.on('loadedmetadata', function() { 
-        setTimeout(() => {
-            addCustomVideoViewSettings(dp);
-        }, 100); 
-    });
-
-    setTimeout(function() {
-        if (dp && dp.video && dp.video.currentTime > 0) return;
-        const loadingDiv = document.getElementById('loading');
-        if (loadingDiv && loadingDiv.style.display !== 'none') {
-            loadingDiv.innerHTML = `
-                <div class="loading-spinner"></div>
-                <div style="font-size: 12px; color: #aaa; margin-top: 10px;">如长时间无响应，请尝试其他视频源</div>
-            `; // Ensured "视频加载时间较长..." is removed
-        }
+    document.getElementById('error').style.display = 'none';
+    const loading = document.getElementById('loading');
+    const message = document.getElementById('loadingMessage');
+    message.textContent = '';
+    loading.style.display = 'flex';
+    loadingTimer = setTimeout(() => {
+        message.textContent = '加载较慢，可尝试其他视频源';
     }, 10000);
-    setupPlayerFullscreen(dp);
 
+    try {
+        const url = await resolvePlaybackSource(videoUrl);
+        if (generation !== playbackLoadGeneration) return;
+        const source = {url, type: /\.mp4(?:[?#]|$)/i.test(url) ? 'normal' : 'hls'};
+        readyGeneration = generation;
+        if (dp) dp.switchVideo(source);
+        else createPlayer(source);
+        // Selecting a video starts it even if automatic next-episode playback is off.
+        dp.play();
+    } catch (error) {
+        if (generation !== playbackLoadGeneration) return;
+        failPlayback(error.message || '视频地址加载失败，请切换视频源');
+    }
 }
 
 class CustomHlsJsLoader extends Hls.DefaultConfig.loader {

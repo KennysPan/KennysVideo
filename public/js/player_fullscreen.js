@@ -4,6 +4,17 @@ function setupPlayerFullscreen(player) {
     const native = typeof invoke === 'function';
     let active = false;
     let pending = Promise.resolve();
+    const android = window.KENNYS_PLATFORM === 'android';
+    // DPlayer only installs its inactivity timer on desktop; enable it for
+    // Android fullscreen as well. Touching the controller starts a new timer.
+    const restartAutoHide = () => {
+        if (android && active && !player.touchControls) player.controller.setAutoHide?.();
+    };
+    if (android) {
+        player.container.addEventListener('click', restartAutoHide);
+        player.on('play', restartAutoHide);
+        player.on('destroy', () => player.container.removeEventListener('click', restartAutoHide));
+    }
 
     function updateLayout(fullscreen) {
         active = fullscreen;
@@ -12,6 +23,7 @@ function setupPlayerFullscreen(player) {
         requestAnimationFrame(() => {
             player.resize();
             player.controller.show();
+            restartAutoHide();
         });
     }
 
@@ -43,15 +55,18 @@ function setupPlayerFullscreen(player) {
     player.fullScreen.cancel = () => setFullscreen(false);
 
     const onKeyDown = event => {
-        if (event.key === 'Escape' && active) {
+        if (event.key === 'Escape' && active && !document.querySelector('dialog[open]')) {
             event.preventDefault();
             setFullscreen(false);
         }
     };
     document.addEventListener('keydown', onKeyDown);
+    const onAndroidBack = () => { if (active) setFullscreen(false); };
+    document.addEventListener('kennysvideo-android-back', onAndroidBack);
     player.on('destroy', () => {
         document.removeEventListener('keydown', onKeyDown);
-        // Changing episodes replaces DPlayer; release its fullscreen state too.
+        document.removeEventListener('kennysvideo-android-back', onAndroidBack);
+        // Only final teardown leaves the native window's fullscreen mode.
         document.body.classList.remove('dplayer-custom-fullscreen-mode');
         invoke('set_player_fullscreen', { fullscreen: false }).catch(console.error);
     });

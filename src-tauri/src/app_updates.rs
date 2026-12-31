@@ -7,8 +7,11 @@ use tauri::Manager;
 #[path = "app_updates_tests.rs"]
 mod tests;
 
+#[cfg(not(target_os = "android"))]
 const GITHUB_FEED: &str = "https://github.com/KennysPan/KennysVideo/releases/latest/download/update.json";
 const GITEE_FEED: &str = "https://gitee.com/api/v5/repos/kennysPan/kennys-video/releases/latest";
+#[cfg(target_os = "android")]
+const GITHUB_FEED: &str = "https://github.com/KennysPan/KennysVideo/releases/latest/download/android-update.json";
 const GITHUB_REPO: &str = "https://github.com/KennysPan/KennysVideo";
 const GITEE_REPO: &str = "https://gitee.com/kennysPan/kennys-video";
 const GITHUB_WAIT: Duration = Duration::from_secs(3);
@@ -37,6 +40,7 @@ struct Release {
 pub struct UpdateStatus {
     current_version: String, latest_version: Option<String>, available: bool,
     source: Source, tag: Option<String>, sha256: Option<String>,
+    release_notes: Option<String>,
 }
 #[derive(Serialize)]
 pub struct DownloadedUpdate { source: Source, bytes: u64 }
@@ -56,24 +60,45 @@ fn version_numbers(value: &str) -> Result<(u64, u64, u64), String> {
     Ok((parts[0].parse().map_err(|_| "Invalid version")?, parts[1].parse().map_err(|_| "Invalid version")?, parts[2].parse().map_err(|_| "Invalid version")?))
 }
 fn installer_url(source: Source, tag: &str, version: &str) -> String {
+    #[cfg(target_os = "android")]
+    { format!("{}/releases/download/{}/KennysVideo-{}-android.apk", source.repo(), tag, version) }
+    #[cfg(not(target_os = "android"))]
     format!("{}/releases/download/{}/KennysVideo-{}-x64-setup.exe", source.repo(), tag, version)
 }
+fn installer_name(version: &str) -> String {
+    #[cfg(target_os = "android")]
+    { format!("KennysVideo-{}-android.apk", version) }
+    #[cfg(not(target_os = "android"))]
+    { format!("KennysVideo-{}-x64-setup.exe", version) }
+}
 fn valid_hash(hash: &str) -> bool { hash.len() == 64 && hash.bytes().all(|b| b.is_ascii_hexdigit()) }
+fn platform_notes(body: &str) -> Option<String> {
+    let marker = if cfg!(target_os = "android") { "## Android" } else { "## Windows" };
+    let lines: Vec<_> = body.lines().collect();
+    let selected: Vec<_> = if let Some(start) = lines.iter().position(|line| line.starts_with(marker)) {
+        lines.iter().skip(start + 1).take_while(|line| !line.starts_with("## ")).copied().collect()
+    } else { lines };
+    let text = selected.into_iter().filter(|line| !line.starts_with("KennysVideo-SHA256:") && !line.starts_with("KennysVideo-Android-SHA256:"))
+        .collect::<Vec<_>>().join("\n").trim().chars().take(8000).collect::<String>();
+    if text.is_empty() { None } else { Some(text) }
+}
 fn evaluate_release(current: &str, release: Release, source: Source) -> Result<UpdateStatus, String> {
     if release.draft || release.prerelease { return Err("Not a stable release".into()); }
     let latest = version_numbers(&release.tag_name)?;
     let version = release.tag_name.strip_prefix('v').unwrap_or(&release.tag_name);
-    let name = format!("KennysVideo-{}-x64-setup.exe", version);
+    let name = installer_name(version);
     let expected = installer_url(source, &release.tag_name, version);
     if !release.assets.iter().any(|a| a.name == name && a.state.as_deref().map_or(source == Source::Gitee, |s| s == "uploaded") && a.browser_download_url == expected) { return Err("Release installer is not ready".into()); }
-    let hash = release.installer_sha256.or_else(|| release.body.as_deref().and_then(|body| body.lines().find_map(|line| line.trim().strip_prefix("KennysVideo-SHA256:").map(|value| value.trim().to_owned()))));
+    let hash_marker = if cfg!(target_os = "android") { "KennysVideo-Android-SHA256:" } else { "KennysVideo-SHA256:" };
+    let release_notes = release.body.as_deref().and_then(platform_notes);
+    let hash = release.installer_sha256.or_else(|| release.body.as_deref().and_then(|body| body.lines().find_map(|line| line.trim().strip_prefix(hash_marker).map(|value| value.trim().to_owned()))));
     if hash.as_deref().map_or(false, |h| !valid_hash(h)) { return Err("Invalid installer checksum".into()); }
-    Ok(UpdateStatus { current_version: current.into(), latest_version: Some(version.into()), available: latest > version_numbers(current)?, source, tag: Some(release.tag_name), sha256: hash.map(|h| h.to_ascii_lowercase()) })
+    Ok(UpdateStatus { current_version: current.into(), latest_version: Some(version.into()), available: latest > version_numbers(current)?, source, tag: Some(release.tag_name), sha256: hash.map(|h| h.to_ascii_lowercase()), release_notes })
 }
 async fn request_update(endpoint: &str, current: &str, source: Source, wait: Duration) -> Result<UpdateStatus, String> {
     let response = reqwest::Client::builder().no_proxy().timeout(wait).build().map_err(|e| e.to_string())?.get(endpoint)
         .header("User-Agent", "KennysVideo-Update-Check").header("Accept", "application/json").send().await.map_err(|e| e.to_string())?;
-    if response.status() == reqwest::StatusCode::NOT_FOUND { return Ok(UpdateStatus { current_version: current.into(), latest_version: None, available: false, source, tag: None, sha256: None }); }
+    if response.status() == reqwest::StatusCode::NOT_FOUND { return Ok(UpdateStatus { current_version: current.into(), latest_version: None, available: false, source, tag: None, sha256: None, release_notes: None }); }
     let release = response.error_for_status().map_err(|e| e.to_string())?.json::<Release>().await.map_err(|e| e.to_string())?;
     evaluate_release(current, release, source)
 }
@@ -119,7 +144,11 @@ async fn download_one(url: &str, expected_hash: &str, budget: TransferBudget, so
             }, None => break,
         }
     }
-    if expected_length.map_or(false, |n| n != bytes.len() as u64) || !bytes.starts_with(b"MZ") { return Err("Incomplete or invalid Windows installer".into()); }
+    #[cfg(target_os = "android")]
+    let correct_format = bytes.starts_with(b"PK\x03\x04");
+    #[cfg(not(target_os = "android"))]
+    let correct_format = bytes.starts_with(b"MZ");
+    if expected_length.map_or(false, |n| n != bytes.len() as u64) || !correct_format { return Err("Incomplete or invalid installer".into()); }
     progress(DownloadProgress { stage: "verifying", source, downloaded: bytes.len() as u64, total: Some(bytes.len() as u64) });
     if !format!("{:x}", Sha256::digest(&bytes)).eq_ignore_ascii_case(expected_hash) { return Err("Installer checksum mismatch".into()); }
     Ok(bytes)
@@ -161,7 +190,8 @@ pub async fn download_app_update(app: tauri::AppHandle) -> Result<DownloadedUpda
     let directory = app.path().app_cache_dir().map_err(|e| e.to_string())?.join("updates");
     std::fs::create_dir_all(&directory).map_err(|e| e.to_string())?;
     let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(|e| e.to_string())?.as_nanos();
-    let path = directory.join(format!("KennysVideo-{}-{}.exe", version, nonce)); let partial = path.with_extension("part");
+    let extension = if cfg!(target_os = "android") { "apk" } else { "exe" };
+    let path = directory.join(format!("KennysVideo-{}-{}.{}", version, nonce, extension)); let partial = path.with_extension("part");
     std::fs::write(&partial, bytes).map_err(|e| e.to_string())?;
     std::fs::rename(&partial, &path).map_err(|e| e.to_string())?;
     *INSTALLER.lock().map_err(|_| "Update state unavailable")? = Some((path, hash.to_owned()));
@@ -170,20 +200,39 @@ pub async fn download_app_update(app: tauri::AppHandle) -> Result<DownloadedUpda
     Ok(DownloadedUpdate { source, bytes: downloaded })
 }
 #[tauri::command]
-pub fn install_app_update(app: tauri::AppHandle) -> Result<(), String> {
+pub async fn install_app_update(app: tauri::AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+      let (path, hash) = INSTALLER.lock().map_err(|_| "Update state unavailable")?.clone().ok_or("Download a verified installer first")?;
+      let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+      if !format!("{:x}", Sha256::digest(&bytes)).eq_ignore_ascii_case(&hash) { return Err("Cached installer checksum mismatch".into()); }
+      crate::android_support::install_update(&app, path.to_string_lossy().into_owned()).await
+    }
     #[cfg(target_os = "windows")]
     { let (path, hash) = INSTALLER.lock().map_err(|_| "Update state unavailable")?.clone().ok_or("Download a verified installer first")?;
       let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
       if !format!("{:x}", Sha256::digest(&bytes)).eq_ignore_ascii_case(&hash) { return Err("Cached installer checksum mismatch".into()); }
-      std::process::Command::new(path).spawn().map_err(|e| e.to_string())?; app.exit(0); Ok(()) }
-    #[cfg(not(target_os = "windows"))]
+      let executable = std::env::current_exe().map_err(|e| e.to_string())?;
+      let directory = executable.parent().ok_or("Cannot determine current installation directory")?;
+      // NSIS /D must be last and unquoted, including paths containing spaces.
+      // raw_arg avoids Windows Command's automatic quoting of a spaced argument.
+      use std::os::windows::process::CommandExt;
+      let mut target = std::ffi::OsString::from("/D=");
+      target.push(directory);
+      std::process::Command::new(path).arg("/UPDATE").raw_arg(target).spawn().map_err(|e| e.to_string())?;
+      app.exit(0); Ok(()) }
+    #[cfg(not(any(target_os = "windows", target_os = "android")))]
     { let _ = app; Err("Only Windows installers are supported".into()) }
 }
 #[tauri::command]
-pub fn open_app_download_page() -> Result<(), String> {
+pub async fn open_app_download_page(app: tauri::AppHandle) -> Result<(), String> {
+    #[cfg(not(target_os = "android"))]
+    let _ = app;
+    #[cfg(target_os = "android")]
+    { crate::android_support::open_update_page(&app).await }
     #[cfg(target_os = "windows")]
     { let source = SELECTED.lock().map_err(|_| "Update state unavailable")?.as_ref().map_or(Source::Gitee, |status| status.source);
       std::process::Command::new("explorer.exe").arg(format!("{}/releases/latest", source.repo())).spawn().map_err(|e| e.to_string())?; Ok(()) }
-    #[cfg(not(target_os = "windows"))]
+    #[cfg(not(any(target_os = "windows", target_os = "android")))]
     { Err("Update download is available in the Windows edition".into()) }
 }

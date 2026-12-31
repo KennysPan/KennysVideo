@@ -79,6 +79,7 @@ OutFile "${OUTFILE}"
 ; it's just for nsis to append the product name folder in the directory selector
 ; https://nsis.sourceforge.io/Reference/InstallDir
 !define PLACEHOLDER_INSTALL_DIR "placeholder\${PRODUCTNAME}"
+!define DEFAULT_INSTALL_FOLDER "KennysVideo"
 InstallDir "${PLACEHOLDER_INSTALL_DIR}"
 
 VIProductVersion "${VERSIONWITHBUILD}"
@@ -108,7 +109,7 @@ VIAddVersionKey "ProductVersion" "${VERSION}"
 
 !if "${INSTALLMODE}" == "both"
   !define MULTIUSER_MUI
-  !define MULTIUSER_INSTALLMODE_INSTDIR "${PRODUCTNAME}"
+  !define MULTIUSER_INSTALLMODE_INSTDIR "${DEFAULT_INSTALL_FOLDER}"
   !define MULTIUSER_INSTALLMODE_COMMANDLINE
   !if "${ARCH}" == "x64"
     !define MULTIUSER_USE_PROGRAMFILES64
@@ -483,6 +484,9 @@ Function .onInit
 
   !insertmacro SetContext
 
+  ; /D (the running app directory) takes priority over registry fallbacks.
+  Call RestorePreviousInstallLocation
+
   ; Check versions before showing any pages, including for silent installs.
   ReadRegStr $0 SHCTX "${UNINSTKEY}" "DisplayVersion"
   ${If} $0 != ""
@@ -495,8 +499,6 @@ Function .onInit
       Quit
     ${ElseIf} $1 >= 0
       StrCpy $UpdateMode 1
-      ; Retain the directory chosen by the existing installation.
-      Call RestorePreviousInstallLocation
     ${EndIf}
   ${EndIf}
 
@@ -505,20 +507,19 @@ Function .onInit
     !if "${INSTALLMODE}" == "perMachine"
       ${If} ${RunningX64}
         !if "${ARCH}" == "x64"
-          StrCpy $INSTDIR "$PROGRAMFILES64\${PRODUCTNAME}"
+          StrCpy $INSTDIR "$PROGRAMFILES64\${DEFAULT_INSTALL_FOLDER}"
         !else if "${ARCH}" == "arm64"
-          StrCpy $INSTDIR "$PROGRAMFILES64\${PRODUCTNAME}"
+          StrCpy $INSTDIR "$PROGRAMFILES64\${DEFAULT_INSTALL_FOLDER}"
         !else
-          StrCpy $INSTDIR "$PROGRAMFILES\${PRODUCTNAME}"
+          StrCpy $INSTDIR "$PROGRAMFILES\${DEFAULT_INSTALL_FOLDER}"
         !endif
       ${Else}
-        StrCpy $INSTDIR "$PROGRAMFILES\${PRODUCTNAME}"
+        StrCpy $INSTDIR "$PROGRAMFILES\${DEFAULT_INSTALL_FOLDER}"
       ${EndIf}
     !else if "${INSTALLMODE}" == "currentUser"
-      StrCpy $INSTDIR "$LOCALAPPDATA\${PRODUCTNAME}"
+      StrCpy $INSTDIR "$LOCALAPPDATA\${DEFAULT_INSTALL_FOLDER}"
     !endif
 
-    Call RestorePreviousInstallLocation
   ${EndIf}
 
 
@@ -648,6 +649,9 @@ Section Install
 
   !insertmacro CheckIfAppIsRunning
 
+  ; Only remove versioned application icons, never user files or app data.
+  Delete "$INSTDIR\KennysVideo-*.ico"
+
   ; Copy main executable
   File "${MAINBINARYSRCPATH}"
   File "/oname=KennysVideo-${VERSION}.ico" "${INSTALLERICON}"
@@ -707,7 +711,7 @@ Section Install
   WriteRegStr SHCTX "${UNINSTKEY}" "DisplayIcon" "$\"$INSTDIR\${MAINBINARYNAME}.exe$\""
   WriteRegStr SHCTX "${UNINSTKEY}" "DisplayVersion" "${VERSION}"
   WriteRegStr SHCTX "${UNINSTKEY}" "Publisher" "${MANUFACTURER}"
-  WriteRegStr SHCTX "${UNINSTKEY}" "InstallLocation" "$\"$INSTDIR$\""
+  WriteRegStr SHCTX "${UNINSTKEY}" "InstallLocation" "$INSTDIR"
   WriteRegStr SHCTX "${UNINSTKEY}" "UninstallString" "$\"$INSTDIR\uninstall.exe$\""
   WriteRegDWORD SHCTX "${UNINSTKEY}" "NoModify" "1"
   WriteRegDWORD SHCTX "${UNINSTKEY}" "NoRepair" "1"
@@ -904,9 +908,46 @@ Section Uninstall
 SectionEnd
 
 Function RestorePreviousInstallLocation
-  ReadRegStr $4 SHCTX "${MANUPRODUCTKEY}" ""
-  StrCmp $4 "" +2 0
-    StrCpy $INSTDIR $4
+  ; Do not overwrite /D or a directory already chosen on the install-mode page.
+  ${If} $INSTDIR != "${PLACEHOLDER_INSTALL_DIR}"
+    Return
+  ${EndIf}
+  Push $4
+  ; Read both NSIS registry views: older installers used different names/views.
+  SetRegView 64
+  Call FindPreviousInstallLocation
+  ${If} $INSTDIR == "${PLACEHOLDER_INSTALL_DIR}"
+    SetRegView 32
+    Call FindPreviousInstallLocation
+  ${EndIf}
+  !insertmacro SetContext
+  Pop $4
+FunctionEnd
+
+!macro TryPreviousLocation key value
+  ${If} $INSTDIR == "${PLACEHOLDER_INSTALL_DIR}"
+    ReadRegStr $4 SHCTX "${key}" "${value}"
+    ; Historical InstallLocation values were wrapped in quotes.
+    StrCpy $R9 $4 1
+    ${If} $R9 == '$\"'
+      StrCpy $4 $4 -1 1
+    ${EndIf}
+    ${If} ${FileExists} "$4\${MAINBINARYNAME}.exe"
+    ${OrIf} ${FileExists} "$4\libretv.exe"
+    ${OrIf} ${FileExists} "$4\KennysVideo.exe"
+      StrCpy $INSTDIR $4
+    ${EndIf}
+  ${EndIf}
+!macroend
+
+Function FindPreviousInstallLocation
+  Push $R9
+  !insertmacro TryPreviousLocation "${UNINSTKEY}" "InstallLocation"
+  !insertmacro TryPreviousLocation "Software\Microsoft\Windows\CurrentVersion\Uninstall\KennysVideo" "InstallLocation"
+  !insertmacro TryPreviousLocation "${MANUPRODUCTKEY}" ""
+  !insertmacro TryPreviousLocation "Software\KennysPan\KennysVideo" ""
+  !insertmacro TryPreviousLocation "Software\KennysVideo\KennysVideo" ""
+  Pop $R9
 FunctionEnd
 
 Function Skip

@@ -4,6 +4,9 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>KennysVideo - 免费在线视频搜索与观看平台</title>
+    <script src="js/mobile.js"></script>
+    <script src="js/theme.js"></script>
+    <script defer src="js/player_return.js"></script>
     <meta name="description" content="KennysVideo是一个免费的在线视频搜索平台，无广告、安全，提供来自多个视频源的内容搜索与观看服务，无需注册即可使用。">
     <meta name="keywords" content="在线视频,免费视频,视频搜索,电影,电视剧,KennysVideo">
     <meta name="author" content="LibreTV Team">
@@ -16,7 +19,11 @@
     <script src="libs/tailwindcss.min.js"></script>
     <link rel="stylesheet" href="css/styles.css">
     <link rel="stylesheet" href="css/settings.css">
+    <link rel="stylesheet" href="css/sponsorship.css">
+    <script defer src="js/sponsorship.js"></script>
     <link rel="stylesheet" href="css/bug_report.css">
+    <link rel="stylesheet" href="css/mobile.css">
+    <link rel="stylesheet" href="css/theme.css">
 </head>
 <body class="page-bg text-white flex flex-col min-h-screen">
     <!-- Main Content Area -->
@@ -31,7 +38,7 @@
                         <h1 class="text-4xl font-bold gradient-text brand-wordmark">KennysVideo</h1> <!-- Slightly smaller title -->
                     </a>
                 </div>
-                <!-- Slogan removed for a cleaner mobile home screen, or can be placed elsewhere if desired -->
+                <p id="homeUsageNotice" class="text-sm text-amber-300 mt-3">请勿宣传本软件</p>
                 <!-- <p class="text-gray-400 mb-8">自由观影，畅享精彩</p> -->
             </header>
 
@@ -172,7 +179,7 @@
                     </div>
                     
                     <!-- API选择区域 - 使用滚动区域 -->
-                    <div class="max-h-40 overflow-y-auto bg-[#191919] p-2 rounded-lg mb-3">
+                    <div class="api-source-list max-h-40 overflow-y-auto p-2 rounded-lg mb-3">
                         <div id="apiCheckboxes">
                             <!-- 这里将动态插入API复选框 -->
                         </div>
@@ -272,6 +279,16 @@
                     </div>
                 </div>
 
+                <div id="themeSettings" class="p-3 bg-[#151515] rounded-lg shadow-inner">
+                    <h3>主题颜色</h3>
+                    <div class="theme-choices" role="group" aria-label="主题配色">
+                        <button type="button" class="theme-choice" data-theme-choice="blue" aria-pressed="true"><span class="theme-swatch" style="--swatch:#38bdf8" aria-hidden="true"></span>青蓝</button>
+                        <button type="button" class="theme-choice" data-theme-choice="emerald" aria-pressed="false"><span class="theme-swatch" style="--swatch:#34d399" aria-hidden="true"></span>翡翠</button>
+                        <button type="button" class="theme-choice" data-theme-choice="violet" aria-pressed="false"><span class="theme-swatch" style="--swatch:#a78bfa" aria-hidden="true"></span>紫罗兰</button>
+                        <button type="button" class="theme-choice" data-theme-choice="rose" aria-pressed="false"><span class="theme-swatch" style="--swatch:#fb7185" aria-hidden="true"></span>玫瑰</button>
+                    </div>
+                    <p id="themeStatus" role="status" class="text-gray-400 mt-2">当前配色：青蓝 · 自动记住选择</p>
+                </div>
                 <div id="windowCloseSettings" hidden class="p-3 bg-[#151515] rounded-lg shadow-inner">
                     <label for="windowCloseBehavior" class="block text-sm font-medium text-gray-300 mb-3">关闭按钮行为</label>
                     <select id="windowCloseBehavior" class="w-full bg-[#172534] text-gray-200 border border-sky-800 rounded-lg px-3 py-2" style="min-height:44px">
@@ -289,9 +306,11 @@
                 </div>
                 <div class="p-3 bg-[#151515] rounded-lg shadow-inner">
                     <label class="block text-sm font-medium text-gray-400 mb-3 border-b border-[#333] pb-1">一般功能</label>
+                    <button id="settingsSponsorshipButton" onclick="openSponsorship()" class="px-4 py-2 mb-2 w-full text-sky-300 border border-sky-800 rounded-lg text-sm">赞助</button>
                     <button onclick="openBugReport()" class="px-4 py-2 mb-2 w-full text-sky-300 border border-sky-800 rounded-lg text-sm">反馈 BUG</button>
                     <button onclick="importConfig()" class="px-4 py-2 w-full theme-action text-white rounded-lg text-sm transition-all duration-300 shadow-md hover:shadow-lg mb-2">导入配置</button>
                     <button onclick="exportConfig()" class="px-4 py-2 mb-2 w-full theme-action text-white rounded-lg text-sm transition-all duration-300 shadow-md hover:shadow-lg">导出配置</button>
+                    <p class="text-gray-400 mb-2">导出为加密的 .KennysVideo 文件，导入时自动识别。使用内置密钥防止直接查看，不适合保存高敏感信息；旧版 JSON 仍可导入。</p>
                     <button onclick="clearLocalStorage()" class="px-4 py-2 w-full theme-action text-white rounded-lg text-sm transition-all duration-300 shadow-md hover:shadow-lg">清除Cookie</button>
                 </div>
             </div>
@@ -363,7 +382,7 @@
                     <div class="mt-2 flex justify-center md:justify-end space-x-4">
                         <a href="about.html" class="text-gray-400 hover:text-white text-sm transition-colors">关于我们</a>
                         <a href="privacy.html" class="text-gray-400 hover:text-white text-sm transition-colors">隐私政策</a>
-                        <a href="https://www.unicef.org/zh" target="_blank" rel="noopener" class="text-blue-400 hover:text-blue-300 text-sm transition-colors">捐赠</a>
+                        <button type="button" onclick="openSponsorship()" class="text-blue-400 hover:text-blue-300 text-sm transition-colors">赞助</button>
                     </div>
                 </div>
             </div>
@@ -416,9 +435,9 @@
 
     <!-- 版权声明弹窗 -->
     <div id="disclaimerModal" class="fixed inset-0 bg-black/90 hidden items-center justify-center z-[60]">
-        <div class="bg-[#111] p-8 rounded-lg border border-[#333] w-11/12 max-w-2xl max-h-[90vh] overflow-y-auto">
+        <div class="startup-notice-card">
             <h2 class="text-2xl font-bold gradient-text mb-6 text-center">使用声明</h2>
-            <div class="text-gray-300 space-y-4">
+            <div class="startup-notice-body text-gray-300 space-y-4" tabindex="0">
                 <p>
                     欢迎使用 KennysVideo。在开始使用前，请您了解并同意以下条款：
                 </p>
@@ -434,6 +453,7 @@
                 <p>
                     <strong class="text-blue-400">广告风险提示：</strong> 切勿相信视频中的广告，谨防上当受骗。视频中出现的广告与本软件无关，请勿点击广告链接或按广告指引转账。
                 </p>
+                <p><strong class="text-blue-400">使用提醒：</strong> 请勿宣传本软件。</p>
             </div>
             <div class="mt-6 flex justify-center">
                 <button id="acceptDisclaimerBtn" class="px-6 py-3 theme-action text-white font-semibold rounded-lg hover:shadow-lg transition-all duration-300">
@@ -526,9 +546,6 @@
         // PASSWORD 变量将在这里被服务器端注入
         window.__ENV__.PASSWORD = "{{PASSWORD}}";
     </script>
-
-    <!-- 版本检测脚本 -->
-    <script src="js/version-check.js"></script>
 
     <script src="js/startup_disclaimer.js"></script>
 </body>

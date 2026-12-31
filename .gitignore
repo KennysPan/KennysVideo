@@ -8,7 +8,11 @@ server/feedback/.env
 # Local build products and private deployment data
 dist-windows/
 src-tauri/target/
-src-tauri/gen/
+src-tauri/gen/schemas/
+src-tauri/gen/android/app/src/main/jniLibs/
+dist-android/
+*.jks
+*.keystore
 __pycache__/
 *.pyc
 .env

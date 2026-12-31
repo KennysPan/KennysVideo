@@ -12,6 +12,7 @@ const server = http.createServer((req,res)=>{
    submissions.push(JSON.parse(body));
    const answer=()=>{res.setHeader('Content-Type','application/json');
     if(mode==='rate'){res.statusCode=429;return res.end('{"success":false}');}
+    if(mode==='blocked'){res.statusCode=423;return res.end(JSON.stringify({success:false,code:'device_blocked',blocked_until:Math.floor(Date.now()/1000)+86400}));}
     if(mode==='unavailable'){res.statusCode=503;return res.end('{"success":false}');}
     if(mode==='invalid')return res.end('invalid-json');
     if(mode==='rejected')return res.end('{"success":false}');
@@ -57,6 +58,9 @@ const server = http.createServer((req,res)=>{
   assert.equal(await page.locator('[name=title]').inputValue(),'全屏时进度条没有显示');
   mode='rate';await page.getByRole('button',{name:'发送报告',exact:true}).click();
   await page.getByText('反馈过于频繁或发送额度已用完，请稍后再试',{exact:true}).waitFor();
+  mode='blocked';await page.getByRole('button',{name:'发送报告',exact:true}).click();
+  await page.getByText(/此设备的反馈功能暂时受限/).waitFor();
+  assert.equal(await page.locator('[name=title]').inputValue(),'全屏时进度条没有显示');
   mode='unavailable';await page.getByRole('button',{name:'发送报告',exact:true}).click();
   await page.getByText('反馈服务暂不可用，内容已保留，请稍后重试',{exact:true}).waitFor();
   mode='invalid';await page.getByRole('button',{name:'发送报告',exact:true}).click();
@@ -67,7 +71,10 @@ const server = http.createServer((req,res)=>{
   await page.getByText('报告已提交，服务器已保存并加入发送队列。感谢你的反馈！',{exact:true}).waitFor();
   assert.equal(submissions.length,before+1);assert.equal(await page.getByRole('button',{name:'已提交',exact:true}).isEnabled(),false);
   const payload=submissions.at(-1);
-  assert.deepEqual(Object.keys(payload).sort(),['request_id','title','description','steps','reply_email','version','platform'].sort());
+  assert.deepEqual(Object.keys(payload).sort(),['request_id','title','description','steps','reply_email','version','platform','device_id','privacy_version'].sort());
+  assert.equal(payload.privacy_version,2);assert.match(payload.device_id,/^[a-f0-9-]{36}$/);
+  assert.equal(new Set(submissions.map(item=>item.device_id)).size,1);
+  assert.equal(await page.evaluate(()=>localStorage.getItem('kennysvideo.feedback.device')),payload.device_id);
   assert.equal(payload.version,require('../package.json').version);assert.equal(payload.reply_email,'reporter@example.test');
   assert.match(payload.request_id,/^[a-f0-9-]{36}$/);assert.equal(new Set(submissions.map(item=>item.request_id)).size,1);
   assert(!JSON.stringify(payload).includes('http'));assert(!JSON.stringify(payload).includes('SMTP'));

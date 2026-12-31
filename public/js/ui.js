@@ -130,28 +130,29 @@ function closeModal() {
     document.getElementById('modalContent').innerHTML = '';
 }
 
-// 获取搜索历史的增强版本 - 支持新旧格式
-function getSearchHistory() {
+// Keep the original storage format when removing one entry from an older list.
+function readSearchHistoryEntries() {
     try {
         const data = localStorage.getItem(SEARCH_HISTORY_KEY);
         if (!data) return [];
-        
         const parsed = JSON.parse(data);
-        
-        // 检查是否是数组
-        if (!Array.isArray(parsed)) return [];
-        
-        // 支持旧格式（字符串数组）和新格式（对象数组）
-        return parsed.map(item => {
-            if (typeof item === 'string') {
-                return { text: item, timestamp: 0 };
-            }
-            return item;
-        }).filter(item => item && item.text);
+        return Array.isArray(parsed) ? parsed : [];
     } catch (e) {
         console.error('获取搜索历史出错:', e);
         return [];
     }
+}
+
+function searchHistoryEntry(item) {
+    return typeof item === 'string' ? { text: item, timestamp: 0 } : item;
+}
+
+function getSearchHistory() {
+    return readSearchHistoryEntries().map(searchHistoryEntry).filter(item => item && item.text);
+}
+
+function searchHistoryText(query) {
+    return query.trim().substring(0, 50).replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 // 保存搜索历史的增强版本 - 添加时间戳和最大数量限制，现在缓存2个月
@@ -159,7 +160,7 @@ function saveSearchHistory(query) {
     if (!query || !query.trim()) return;
     
     // 清理输入，防止XSS
-    query = query.trim().substring(0, 50).replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    query = searchHistoryText(query);
     
     let history = getSearchHistory();
     
@@ -218,16 +219,19 @@ function renderSearchHistory() {
     // 创建一个包含标题和清除按钮的行
     historyContainer.innerHTML = `
         <div class="flex justify-between items-center w-full mb-2">
-            <div class="text-gray-500">最近搜索:</div>
-            <button id="clearHistoryBtn" class="text-gray-500 hover:text-white transition-colors" 
-                    onclick="clearSearchHistory()" aria-label="清除搜索历史">
-                清除搜索历史
+            <div class="text-gray-300">最近搜索</div>
+            <button type="button" id="clearHistoryBtn" class="text-gray-400 hover:text-white transition-colors"
+                    onclick="clearSearchHistory()" aria-label="清空全部搜索记录">
+                全部清空
             </button>
         </div>
     `;
     
     history.forEach(item => {
+        const entry = document.createElement('span');
+        entry.className = 'search-history-entry';
         const tag = document.createElement('button');
+        tag.type = 'button';
         tag.className = 'search-tag';
         tag.textContent = item.text;
         
@@ -241,12 +245,25 @@ function renderSearchHistory() {
             document.getElementById('searchInput').value = item.text;
             search();
         };
-        historyContainer.appendChild(tag);
+        const remove = document.createElement('button');
+        remove.type = 'button';
+        remove.className = 'search-history-delete';
+        remove.title = '删除这条搜索记录';
+        remove.setAttribute('aria-label', `删除搜索记录「${item.text}」`);
+        remove.innerHTML = '<svg aria-hidden="true" viewBox="0 0 16 16" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M4 4l8 8M12 4l-8 8"/></svg>';
+        remove.onclick = event => {
+            clearSearchHistory(item);
+            if (event.detail === 0 && !entry.isConnected) {
+                (historyContainer.querySelector('.search-tag') || document.getElementById('searchInput')).focus();
+            }
+        };
+        entry.append(tag, remove);
+        historyContainer.appendChild(entry);
     });
 }
 
-// 增加清除搜索历史功能
-function clearSearchHistory() {
+// Read the latest list so a stale tab cannot remove a different entry by index.
+function clearSearchHistory(item = null) {
     // 密码保护校验
     if (window.isPasswordProtected && window.isPasswordVerified) {
         if (window.isPasswordProtected() && !window.isPasswordVerified()) {
@@ -255,12 +272,29 @@ function clearSearchHistory() {
         }
     }
     try {
-        localStorage.removeItem(SEARCH_HISTORY_KEY);
+        if (item) {
+            const history = readSearchHistoryEntries();
+            const index = history.findIndex(raw => {
+                const entry = searchHistoryEntry(raw);
+                return entry?.text === item.text && entry.timestamp === item.timestamp;
+            });
+            if (index < 0) return renderSearchHistory();
+            history.splice(index, 1);
+            if (history.length) localStorage.setItem(SEARCH_HISTORY_KEY, JSON.stringify(history));
+            else localStorage.removeItem(SEARCH_HISTORY_KEY);
+        } else {
+            localStorage.removeItem(SEARCH_HISTORY_KEY);
+        }
         renderSearchHistory();
-        showToast('搜索历史已清除', 'success');
+        const lastQuery = sessionStorage.getItem('lastSearchQuery');
+        if (!item || (lastQuery && searchHistoryText(lastQuery) === item.text)) {
+            sessionStorage.removeItem('lastSearchQuery');
+            if (sessionStorage.getItem('lastPageView') === 'searchResults') sessionStorage.removeItem('lastPageView');
+        }
+        if (!item) showToast('搜索历史已清除', 'success');
     } catch (e) {
         console.error('清除搜索历史失败:', e);
-        showToast('清除搜索历史失败:', 'error');
+        showToast('删除搜索记录失败，请重试', 'error');
     }
 }
 
@@ -382,11 +416,12 @@ function loadViewingHistory() {
         }
         
         // 为防止XSS，使用encodeURIComponent编码URL
-        const safeURL = encodeURIComponent(item.url);
+        const safeURL = encodeURIComponent(item.url).replace(/'/g, '%27');
+        const titleParam = encodeURIComponent(item.title).replace(/'/g, '%27');
         
         // 构建历史记录项HTML，添加删除按钮，需要放在position:relative的容器中
         return `
-            <div class="history-item cursor-pointer relative group" onclick="playFromHistory('${item.url}', '${safeTitle}', ${item.episodeIndex || 0}, ${item.playbackPosition || 0})">
+            <div class="history-item cursor-pointer relative group" onclick="playFromHistory(decodeURIComponent('${safeURL}'), decodeURIComponent('${titleParam}'), ${Number(item.episodeIndex) || 0}, ${Number(item.playbackPosition) || 0})">
                 <button onclick="event.stopPropagation(); deleteHistoryItem('${safeURL}')" 
                         class="absolute right-2 top-2 opacity-0 group-hover:opacity-100 transition-opacity duration-200 text-gray-400 hover:text-red-400 p-1 rounded-full hover:bg-gray-800 z-10"
                         title="删除记录">
@@ -466,6 +501,7 @@ function playFromHistory(url, title, episodeIndex, playbackPosition = 0) {
             // 如果找到了匹配的历史记录，尝试获取该条目的集数数据
             if (historyItem && historyItem.episodes && Array.isArray(historyItem.episodes)) {
                 episodesList = historyItem.episodes;
+                localStorage.setItem('currentEpisodeNames', JSON.stringify(historyItem.episodeNames || []));
                 console.log(`从历史记录找到视频 ${title} 的集数数据:`, episodesList.length);
             }
         }
@@ -488,24 +524,16 @@ function playFromHistory(url, title, episodeIndex, playbackPosition = 0) {
             localStorage.setItem('currentEpisodes', JSON.stringify(episodesList));
             console.log(`已将剧集列表保存到localStorage，共 ${episodesList.length} 集`);
         }
-        // 构造带播放进度参数的URL
-        const positionParam = playbackPosition > 10 ? `&position=${Math.floor(playbackPosition)}` : '';
-        
-        if (url.includes('?')) {
-            // URL已有参数，添加索引和位置参数
-            const playUrl = new URL(url);
-            if (!playUrl.searchParams.has('index') && episodeIndex > 0) {
-                playUrl.searchParams.set('index', episodeIndex);
-            }
-            if (playbackPosition > 10) {
-                playUrl.searchParams.set('position', Math.floor(playbackPosition).toString());
-            }
-            showVideoPlayer(playUrl.toString());
-        } else {
-            // 原始URL，构造player页面链接
-            const playerUrl = `player.html?url=${encodeURIComponent(url)}&title=${encodeURIComponent(title)}&index=${episodeIndex}${positionParam}`;
-            showVideoPlayer(playerUrl);
-        }
+        // Resolve old relative player links locally. A media URL with a query
+        // string (e.g. a signed MP4) is still a media URL, not a player page.
+        const saved = new URL(url, location.href);
+        const isPlayer = saved.pathname.endsWith('/player.html') && saved.searchParams.has('url');
+        const params = isPlayer ? saved.searchParams : new URLSearchParams({url});
+        params.set('title', title);
+        params.set('index', episodeIndex);
+        if (playbackPosition > 0) params.set('position', Math.floor(playbackPosition));
+        else params.delete('position');
+        showVideoPlayer('player.html?' + params);
     } catch (e) {
         console.error('从历史记录播放失败:', e);
         // 回退到原始简单URL
@@ -533,6 +561,12 @@ function addToViewingHistory(videoInfo) {
             const existingItem = history[existingIndex];
             existingItem.episodeIndex = videoInfo.episodeIndex;
             existingItem.timestamp = Date.now();
+            existingItem.sourceName = videoInfo.sourceName || '';
+            existingItem.sourceCode = videoInfo.sourceCode || '';
+            existingItem.directVideoUrl = videoInfo.directVideoUrl || videoInfo.url;
+            existingItem.playbackPosition = videoInfo.playbackPosition || 0;
+            if (Array.isArray(videoInfo.episodes)) existingItem.episodes = [...videoInfo.episodes];
+            if (Array.isArray(videoInfo.episodeNames)) existingItem.episodeNames = [...videoInfo.episodeNames];
             
             // 确保来源信息保留
             if (videoInfo.sourceName && !existingItem.sourceName) {

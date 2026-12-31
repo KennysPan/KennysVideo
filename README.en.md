@@ -4,26 +4,28 @@
 
 [简体中文](README.md) | **English**
 
-KennysVideo is an open-source Windows video client for discovering titles, searching configured sources, streaming video, selecting episodes, and keeping viewing history. Install the packaged application to get started; end users do not need to deploy a local server, database, or development environment.
+KennysVideo is an open-source video client for Windows and Android. Search configured sources, switch episodes and resume playback from your viewing history. No local server is required.
 
-This project is maintained by **KennysPan** and is based on [KeyRotate/LibreTV-App](https://github.com/KeyRotate/LibreTV-App), whose upstream is [LibreSpark/LibreTV](https://github.com/LibreSpark/LibreTV). It focuses on Windows window management, fullscreen playback, poster loading, consistent branding, and updates through GitHub and Gitee.
+This project is maintained by **KennysPan** and is based on [KeyRotate/LibreTV-App](https://github.com/KeyRotate/LibreTV-App), whose upstream is [LibreSpark/LibreTV](https://github.com/LibreSpark/LibreTV). It supports Windows keyboard shortcuts, Android playback gestures, and updates through GitHub and Gitee.
 
 [Download from GitHub](https://github.com/KennysPan/KennysVideo/releases/latest) · [Download from Gitee](https://gitee.com/kennysPan/kennys-video/releases/latest) · [Changelog](CHANGELOG.md) · [License and attribution](#license-and-attribution)
 
 This is English project documentation. The current application interface is primarily in Simplified Chinese.
 
+**[Version 1.1.37](docs/release-1.1.37.md#english)** — Click or tap × beside a recent search to delete just that entry. Your other searches and viewing history stay intact.
+
 ## Overview
 
 | Item | Details |
 | --- | --- |
-| Supported release platform | Windows x64 |
-| Application | Tauri desktop client, available as an installer or a portable executable |
+| Supported platforms | Windows x64, Android ARM64 and x86_64 |
+| Packages | Windows installer, portable Windows executable and Android APK |
 | Main technologies | Rust, Tauri, HTML, CSS, JavaScript, Tailwind CSS, DPlayer, hls.js |
-| Runtime | Microsoft Edge WebView2 |
+| Runtime | Microsoft Edge WebView2 on Windows and Android System WebView on Android |
 | Distribution | GitHub and Gitee, with in-app version checks and update downloads |
 | Repository | Client source, optional maintainer-operated feedback service, build instructions, tests, and releases |
 
-The upstream project has cross-platform foundations, but this fork currently maintains and distributes Windows x64 builds. Other platform configuration files do not imply that corresponding releases have been tested or provided.
+Both clients share a version number and release page. Each device keeps its own search history, playback progress and settings. Export and import a configuration file to transfer them.
 
 ## Features
 
@@ -57,10 +59,16 @@ Playback, screenshots, speed changes, and error recovery depend on the format, s
 - Use a shared poster-loading path across discovery, search, and filtering views.
 - Load supported Douban HTTPS images through Rust, checking the response type, file signature, and size. Images are limited to 5 MiB each; the frontend uses a bounded cache and up to four concurrent requests.
 - Keep up to 50 viewing-history records, including source, episode, and playback position, along with search history.
-- Export settings, selected sources, custom sources, and related history as JSON, and import them with format and data-digest checks.
-- Export configurations as `KennysVideo-Settings_<timestamp>.json`; older `LibreTV-Settings_*.json` exports remain importable.
+- Export settings, themes, sources and history as a `.KennysVideo` file. Import also supports legacy JSON exports. See [configuration format](docs/config-format.md).
+- Delete one recent search with × or clear the entire search list.
 
 History and most preferences are stored in the local WebView's `localStorage`, without account-based cloud synchronization. The native application saves close-button preferences separately in its configuration directory.
+
+### Android playback
+
+- Swipe horizontally to preview a seek, then lift to apply it. Swipe vertically on the left for brightness or on the right for volume.
+- Double-tap either side to skip ten seconds or the center to pause or play. Hold for temporary 3× speed and release or swipe to return to your previous speed.
+- Choose episodes and playback speed in fullscreen. Controls avoid display cutouts.
 
 ### Windows desktop experience
 
@@ -88,7 +96,7 @@ Segment filtering only handles recognizable cases and does not remove every adve
 - Preserve entered text after failure and reuse request identifiers for retries to avoid duplicate queue entries.
 - Store accepted reports in a durable server queue, then forward them through QQ SMTP as HTML email with a plain-text alternative.
 - Keep SMTP credentials exclusively on the server. The client does not automatically attach screenshots, logs, viewing history, video URLs, or custom API configurations.
-- Retain reports on the feedback server for up to 30 days. Mailbox copies are separate from server retention.
+- The service records the source IP and a digest of a random installation ID for abuse prevention. It retains reports and IP addresses for up to 30 days. Mailbox copies are separate.
 
 The optional service uses Python, Gunicorn, SQLite, and Nginx. Ordinary users do not need to host it. A successful submission means the report was saved for delivery; it does not by itself confirm mailbox receipt. See [service source and deployment instructions](server/feedback/) and [verification notes](docs/bug-feedback.md).
 
@@ -96,22 +104,23 @@ The optional service uses Python, Gunicorn, SQLite, and Nginx. Ordinary users do
 
 1. The app checks for a new version at startup; Settings also provides a manual check.
 2. Version checks try GitHub first with a three-second budget and fall back to Gitee when GitHub times out, fails, or returns unusable release information.
-3. Downloads also try GitHub first. Connection timeouts, stalled reads, or an average speed below 64 KiB/s after at least five seconds can trigger a retry from Gitee for the same version.
+3. Downloads start from the source selected during the version check. If a GitHub download stalls, times out or falls below 64 KiB/s after five seconds, the app retries the same version on Gitee.
 4. Switching sources starts the download again; it is not resumable downloading.
 5. The progress display shows the source, actual downloaded bytes, total size when known, and percentage. Unknown sizes use an indeterminate state. The bar reaches 100% only after verification and saving succeed.
-6. The installer is checked against the published SHA256 before installation. The user explicitly chooses when to close the app and launch the installer.
+6. The app verifies the SHA256 digest before installation. On Android the system asks you to confirm the APK installation. On Windows you choose when to close the app and run the installer.
 
-The installer supports first-time installation and upgrading an existing installer-managed copy in place, retaining settings and history. The legacy application identifier is preserved to support upgrades from LibreTV. Downgrades are blocked. Arbitrary portable copies in other folders are not treated as installed applications.
+The Windows installer supports first-time installation and upgrading an existing installer-managed copy in place, retaining settings and history. The legacy application identifier is preserved to support upgrades from LibreTV. Downgrades are blocked. Arbitrary portable copies in other folders are not treated as installed applications.
 
 ### Downloads
 
 | File | Purpose |
 | --- | --- |
+| `KennysVideo-<version>-android.apk` | Android installer for phones and tablets. |
 | `KennysVideo-<version>-x64-setup.exe` | Recommended installer for first-time installation and upgrades. |
 | `KennysVideo-<version>-x64.exe` | Portable Windows executable. |
 | `KennysVideo-<version>-source.zip` | Full source package with license, attribution, build instructions, and test scripts. |
 
-Both [GitHub releases](https://github.com/KennysPan/KennysVideo/releases/latest) and [Gitee releases](https://gitee.com/kennysPan/kennys-video/releases/latest) provide download files. WebView2 is required; third-party recommendations, posters, and streams also require their network services to be available.
+Both [GitHub releases](https://github.com/KennysPan/KennysVideo/releases/latest) and [Gitee releases](https://gitee.com/kennysPan/kennys-video/releases/latest) provide download files. Windows requires WebView2. Keep Android System WebView up to date on mobile devices. Third-party recommendations, posters, and streams also require their network services to be available.
 
 The default branches contain the complete maintained client and feedback-service source. Tags for 1.1.14 and earlier were created before the full source was added, so their automatically generated source archives may contain only release-repository documents. Use the explicitly versioned `source.zip` attachment to reproduce those releases.
 
@@ -140,6 +149,8 @@ Application and installer file properties identify the maintainer as **KennysPan
 Packaged application users do not need Rust, Node.js, or Python. Although the upstream dependency list includes Express and other Node.js libraries, this desktop client loads static frontend assets and uses native Rust commands for its relevant networking; users do not need a separate Express server.
 
 ## Source layout and build
+
+The [Android project](src-tauri/gen/android/) is included. Follow the [Android build guide](docs/android.md) to set up the JDK, SDK, NDK and Rust targets.
 
 | Path | Contents |
 | --- | --- |
@@ -177,7 +188,7 @@ The repository contains browser checks for posters, title clicks, scrolling, ful
 
 Local tests, simulated services, live API checks, and native desktop checks provide different evidence. Browser validation is not a substitute for a complete native WebView2 desktop test. Known verification limits are recorded in the corresponding feature documentation.
 
-Report issues through the in-app feedback form or repository Issues. Include the app version, Windows version, reproduction steps, expected behavior, and actual result. For playback problems, include the source name and whether the problem occurs consistently.
+Report issues through the in-app feedback form or repository Issues. Include the app version, operating system version, reproduction steps, expected behavior, and actual result. For playback problems, include the source name and whether the problem occurs consistently.
 
 ## License and attribution
 

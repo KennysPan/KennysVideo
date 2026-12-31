@@ -1,4 +1,32 @@
 /* Keep the controls and episode navigation visible in shorter desktop windows. */
+.player-page { padding-bottom:env(safe-area-inset-bottom,0px); }
+.player-page #bottomNav, .player-page #mobileBottomNav { display:none !important; }
+.player-page > main.container { padding-bottom:24px; }
+.player-page .player-header { display:grid; grid-template-columns:auto minmax(0,1fr) auto; gap:16px; }
+.player-header-brand { justify-self:end; gap:8px; white-space:nowrap; }
+.player-header #goBack { justify-self:start; min-height:44px; }
+.player-page .player-footer-brand { order:2; margin-left:16px; text-align:right; align-self:flex-end; }
+.player-page .player-footer-brand > div { justify-content:flex-end; flex-direction:row-reverse; gap:8px; }
+.player-page .player-footer-brand p { text-align:right; }
+@media(max-width:640px) {
+    .player-page .player-header { gap:8px; padding-left:12px !important; padding-right:12px !important; }
+    .player-page .player-footer-brand { margin:16px 0 0; }
+}
+.player-page.dplayer-custom-fullscreen-mode { padding-bottom:0; }
+.player-touch-surface { touch-action:none; }
+.player-brand-placeholder { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; gap:clamp(12px,3vw,32px); pointer-events:none; z-index:1; padding:24px; box-sizing:border-box; background:#000; }
+.player-brand-placeholder[hidden] { display:none; }
+.player-brand-placeholder img { width:clamp(52px,12vw,120px); height:clamp(52px,12vw,120px); object-fit:contain; flex-shrink:0; }
+.player-brand-placeholder strong { display:block; font:700 clamp(22px,5vw,56px)/1.25 Arial,sans-serif; color:#67e8f9; white-space:nowrap; }
+.player-brand-placeholder small { display:block; margin-top:10px; text-align:center; color:#999; font:clamp(12px,1.8vw,20px)/1.5 Arial,sans-serif; }
+#episodesList .episode-btn { white-space:normal; overflow-wrap:anywhere; min-height:44px; }
+.player-input-feedback {
+    position:absolute; top:35%; left:50%; transform:translate(-50%,-50%);
+    z-index:30; max-width:calc(100% - 40px); padding:12px 18px;
+    border:1px solid #285069; border-radius:12px; background:rgba(10,22,34,.92);
+    color:#a5f3fc; font-size:16px; font-variant-numeric:tabular-nums;
+    text-align:center; pointer-events:none;
+}
 #playerContainer > .relative {
     position: relative;
 }
@@ -92,48 +120,36 @@ body.dplayer-custom-fullscreen-mode #player .dplayer-video {
 }
 
 /* Keep the timeline and buttons reachable even on machines with no mousemove events. */
-body.dplayer-custom-fullscreen-mode #player .dplayer-controller {
+html:not(.android-app) body.dplayer-custom-fullscreen-mode #player .dplayer-controller {
     opacity: 1 !important;
     transform: none !important;
     bottom: env(safe-area-inset-bottom, 0px);
     visibility: visible !important;
 }
 
-body.dplayer-custom-fullscreen-mode #player .dplayer-controller-mask {
+/* On Android fullscreen, let DPlayer's inactivity timer hide the controls.
+   The desktop/native fullscreen path keeps them visible for mouse access. */
+@media (min-width: 0px) {
+    .android-app body.dplayer-custom-fullscreen-mode #player .dplayer-controller,
+    .android-app body.dplayer-custom-fullscreen-mode #player .dplayer-controller-mask {
+        opacity: 0;
+        visibility: hidden;
+        transform: translateY(100%);
+        transition: opacity .2s ease, transform .2s ease, visibility .2s;
+    }
+    .android-app body.dplayer-custom-fullscreen-mode #player:not(.dplayer-hide-controller) .dplayer-controller,
+    .android-app body.dplayer-custom-fullscreen-mode #player:not(.dplayer-hide-controller) .dplayer-controller-mask {
+        opacity: 1;
+        visibility: visible;
+        transform: none;
+    }
+}
+
+html:not(.android-app) body.dplayer-custom-fullscreen-mode #player .dplayer-controller-mask {
     opacity: 1 !important;
     transform: none !important;
 }
 
 body.dplayer-custom-fullscreen-mode #player .dplayer-video-wrap {
     cursor: default;
-}
-
-/* Styles for custom video view mode settings in DPlayer */
-.dplayer-setting-item.dplayer-setting-item-active .dplayer-toggle {
-    /* Ensure the checkmark is visible and styled according to the theme */
-    color: var(--dplayer-theme-color, #00ccff); /* Fallback to default theme color */
-}
-
-.dplayer-setting-item .dplayer-label {
-    /* Ensure labels are clearly visible */
-    color: #fff; /* Or match DPlayer's default label color */
-}
-
-/* Style for the "Vertical Offset" label to make it look like a header/separator */
-.dplayer-setting-item.dplayer-setting-offset-label {
-    padding-top: 5px;
-    padding-bottom: 0px;
-    font-weight: bold;
-    cursor: default; /* Not clickable */
-    opacity: 0.7; /* Slightly dimmer to act as a separator */
-}
-
-.dplayer-setting-item.dplayer-setting-offset-label .dplayer-toggle {
-    display: none; /* Hide toggle for the label itself */
-}
-
-/* Ensure offset items are displayed correctly */
-.dplayer-setting-item.dplayer-setting-video-offset-y {
-    display: flex; /* Default display for items, will be controlled by JS */
-    padding-left: 15px; /* Indent offset options slightly */
 }

@@ -1,208 +1,157 @@
-// Player Utility Functions
-
+// Alt + arrows navigate episodes. Playback keys are handled on the player itself.
 function handleKeyboardShortcuts(e) {
-    // Assumes currentEpisodeIndex, currentEpisodes are global (player_vars.js)
-    // Assumes playPreviousEpisode, playNextEpisode, showShortcutHint are global or imported
-    if (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA') return;
-    if (e.altKey && e.key === 'ArrowLeft' && currentEpisodeIndex > 0) {
-        playPreviousEpisode(); showShortcutHint('上一集', 'left'); e.preventDefault();
-    }
-    if (e.altKey && e.key === 'ArrowRight' && currentEpisodeIndex < currentEpisodes.length - 1) {
-        playNextEpisode(); showShortcutHint('下一集', 'right'); e.preventDefault();
+    if (!e.altKey || e.metaKey || e.ctrlKey || e.shiftKey || e.defaultPrevented || controlsLocked ||
+        e.target?.closest?.('input,textarea,select,[contenteditable="true"]') || document.querySelector('dialog[open]')) return;
+    const direction = e.key === 'ArrowLeft' ? -1 : e.key === 'ArrowRight' ? 1 : 0;
+    if (direction && currentEpisodes[currentEpisodeIndex + direction]) {
+        e.preventDefault();
+        playEpisode(currentEpisodeIndex + direction);
+        dp?.showFeedback?.(episodeLabel(currentEpisodeIndex));
     }
 }
 
-function saveToHistory() {
-    // Assumes currentEpisodes, currentVideoUrl, currentVideoTitle, currentEpisodeIndex are global
-    // Assumes dp is global (for dp.video.currentTime, dp.video.duration)
-    if (!currentEpisodes || currentEpisodes.length === 0 || !currentVideoUrl) {
-        console.warn('没有可用的剧集列表或视频URL，无法保存完整的历史记录');
-        return;
+function progressKey() {
+    return 'videoProgress_' + encodeURIComponent(currentVideoUrl);
+}
+
+function readSavedPosition(duration) {
+    if (!Number.isFinite(duration)) return 0;
+    const valid = position => Number.isFinite(position) && position > 0 && position < duration - 2;
+    const url = new URL(location.href);
+    const explicit = Number(url.searchParams.get('position'));
+    // Consume a history link once so reload and retry use the latest local progress.
+    if (url.searchParams.has('position')) {
+        url.searchParams.delete('position');
+        history.replaceState(history.state, '', url);
     }
-    const urlParams = new URLSearchParams(window.location.search);
-    const sourceName = urlParams.get('source') || '';
-    const sourceCode = urlParams.get('source_code') || '';
-    let currentPosition = 0;
-    let videoDuration = 0;
-    if (dp && dp.video) {
-        currentPosition = dp.video.currentTime;
-        videoDuration = dp.video.duration;
-    }
-    const videoInfo = {
-        title: currentVideoTitle,
-        directVideoUrl: currentVideoUrl,
-        url: `player.html?url=${encodeURIComponent(currentVideoUrl)}&title=${encodeURIComponent(currentVideoTitle)}&source=${encodeURIComponent(sourceName)}&source_code=${encodeURIComponent(sourceCode)}&index=${currentEpisodeIndex}&position=${Math.floor(currentPosition || 0)}`,
-        episodeIndex: currentEpisodeIndex,
-        sourceName: sourceName,
-        timestamp: Date.now(),
-        playbackPosition: currentPosition,
-        duration: videoDuration,
-        episodes: currentEpisodes && currentEpisodes.length > 0 ? [...currentEpisodes] : []
-    };
+    if (valid(explicit)) return explicit;
     try {
-        const history = JSON.parse(localStorage.getItem('viewingHistory') || '[]');
-        const existingIndex = history.findIndex(item => item.title === videoInfo.title);
-        if (existingIndex !== -1) {
-            history[existingIndex].episodeIndex = currentEpisodeIndex;
-            history[existingIndex].timestamp = Date.now();
-            history[existingIndex].sourceName = sourceName;
-            history[existingIndex].directVideoUrl = currentVideoUrl;
-            history[existingIndex].playbackPosition = currentPosition > 10 ? currentPosition : history[existingIndex].playbackPosition;
-            history[existingIndex].duration = videoDuration || history[existingIndex].duration;
-            history[existingIndex].url = videoInfo.url;
-            if (currentEpisodes && currentEpisodes.length > 0) {
-                if (!history[existingIndex].episodes || !Array.isArray(history[existingIndex].episodes) || history[existingIndex].episodes.length !== currentEpisodes.length) {
-                    history[existingIndex].episodes = [...currentEpisodes];
-                }
-            }
-            const updatedItem = history.splice(existingIndex, 1)[0];
-            history.unshift(updatedItem);
-        } else {
-            history.unshift(videoInfo);
-        }
-        if (history.length > 50) history.splice(50);
-        localStorage.setItem('viewingHistory', JSON.stringify(history));
-        console.log('成功保存历史记录');
-    } catch (e) {
-        console.error('保存观看历史失败:', e);
-    }
-}
-
-function startProgressSaveInterval() {
-    // Assumes progressSaveInterval is global (player_vars.js)
-    // Assumes saveCurrentProgress is global or imported
-    if (progressSaveInterval) clearInterval(progressSaveInterval);
-    progressSaveInterval = setInterval(saveCurrentProgress, 30000);
+        const saved = localStorage.getItem(progressKey()) || localStorage.getItem('videoProgress_' + currentVideoUrl);
+        const position = JSON.parse(saved)?.position;
+        if (position >= 5 && valid(position)) return position;
+    } catch { /* A malformed legacy entry must not prevent playback. */ }
+    return 0;
 }
 
 function saveCurrentProgress() {
-    // Assumes dp, currentVideoTitle, currentEpisodeIndex, currentVideoUrl are global
-    // Assumes getVideoId is global or imported
-    if (!dp || !dp.video) return;
-    const currentTime = dp.video.currentTime;
-    const duration = dp.video.duration;
-    if (!duration || currentTime < 1) return;
-
-    const progressKey = `videoProgress_${getVideoId()}`;
-    const progressData = { position: currentTime, duration: duration, timestamp: Date.now() };
+    if (!dp?.video || !mediaReady || !currentVideoUrl) return;
+    const {duration, currentTime, ended} = dp.video;
+    if (!Number.isFinite(duration) || duration <= 0 || !Number.isFinite(currentTime)) return;
+    const position = videoHasEnded || ended || currentTime >= duration - 2 ? 0 : currentTime;
+    const timestamp = Date.now();
     try {
-        localStorage.setItem(progressKey, JSON.stringify(progressData));
-        const historyRaw = localStorage.getItem('viewingHistory');
-        if (historyRaw) {
-            const history = JSON.parse(historyRaw);
-            const idx = history.findIndex(item => item.title === currentVideoTitle && (item.episodeIndex === undefined || item.episodeIndex === currentEpisodeIndex));
-            if (idx !== -1) {
-                if (Math.abs((history[idx].playbackPosition || 0) - currentTime) > 2 || Math.abs((history[idx].duration || 0) - duration) > 2) {
-                    history[idx].playbackPosition = currentTime;
-                    history[idx].duration = duration;
-                    history[idx].timestamp = Date.now();
-                    localStorage.setItem('viewingHistory', JSON.stringify(history));
-                }
-            }
+        if (position > 0) {
+            localStorage.setItem(progressKey(), JSON.stringify({position, duration, timestamp}));
+        } else {
+            localStorage.removeItem(progressKey());
+            localStorage.removeItem('videoProgress_' + currentVideoUrl);
         }
-    } catch (e) { console.error('保存播放进度失败', e); }
-}
-
-function clearVideoProgress() {
-    // Assumes getVideoId is global or imported
-    const progressKey = `videoProgress_${getVideoId()}`;
-    try {
-        localStorage.removeItem(progressKey);
-        console.log('已清除播放进度记录');
-    } catch (e) { console.error('清除播放进度记录失败', e); }
-}
-
-function getVideoId() {
-    // Assumes currentVideoUrl, currentVideoTitle, currentEpisodeIndex are global
-    if (currentVideoUrl) return `${encodeURIComponent(currentVideoUrl)}`;
-    return `${encodeURIComponent(currentVideoTitle)}_${currentEpisodeIndex}`;
+        const params = new URLSearchParams(location.search);
+        const sourceName = params.get('source') || '';
+        const sourceCode = params.get('source_code') || '';
+        const link = new URLSearchParams({
+            url: currentVideoUrl, title: currentVideoTitle, source: sourceName,
+            source_code: sourceCode, index: currentEpisodeIndex
+        });
+        const item = {
+            title: currentVideoTitle, url: 'player.html?' + link, directVideoUrl: currentVideoUrl,
+            episodeIndex: currentEpisodeIndex, episodes: currentEpisodes, episodeNames: currentEpisodeNames,
+            playbackPosition: position, duration, timestamp, sourceName, sourceCode
+        };
+        const entries = readStoredArray(localStorage.getItem('viewingHistory'));
+        const recent = entries.filter(entry => entry && entry.title !== currentVideoTitle).slice(0, 49);
+        localStorage.setItem('viewingHistory', JSON.stringify([item, ...recent]));
+    } catch (error) { console.warn('保存观看记录失败', error); }
 }
 
 function setupLongPressSpeedControl() {
-    // Assumes dp, showShortcutHint are global or imported
     if (!dp || !dp.video) return;
+    const player = dp;
+    const video = player.video;
     const playerElement = document.getElementById('player');
+    if (!playerElement) return;
+    const surface = playerElement.querySelector?.('.dplayer-video-wrap');
     let longPressTimer = null;
     let originalPlaybackRate = 1.0;
     let isLongPress = false;
-
-    function showSpeedHint(speed) { showShortcutHint(`${speed}倍速`, 'right'); }
-
-    playerElement.oncontextmenu =  () => {
-        const isMobile = /Android|webOS|iPhone|iPad|iPod|BlackBerry|IEMobile|Opera Mini/i.test(navigator.userAgent);
-        if (isMobile) {
-            const dplayerMenu = document.querySelector(".dplayer-menu");
-            const dplayerMask = document.querySelector(".dplayer-mask");
-            if (dplayerMenu) dplayerMenu.style.display = "none";
-            if (dplayerMask) dplayerMask.style.display = "none";
-            return false;
-        }
-        return true;
-    };
-    
-    playerElement.addEventListener('touchstart', function(e) {
-        if (dp.video.paused) return;
-        originalPlaybackRate = dp.video.playbackRate;
-        longPressTimer = setTimeout(() => {
-            if (dp.video.paused) { clearTimeout(longPressTimer); longPressTimer = null; return; }
-            dp.video.playbackRate = 3.0; isLongPress = true; showSpeedHint(3.0);
-            e.preventDefault();
-        }, 500);
-    }, { passive: false });
-    
-    playerElement.addEventListener('touchend', function(e) {
+    let touchOrigin = null;
+    const locked = () => document.getElementById('playerContainer')?.classList.contains('controls-locked');
+    const cancelLongPress = () => {
         if (longPressTimer) { clearTimeout(longPressTimer); longPressTimer = null; }
         if (isLongPress) {
-            dp.video.playbackRate = originalPlaybackRate; isLongPress = false; showSpeedHint(originalPlaybackRate);
-            e.preventDefault();
+            video.playbackRate = originalPlaybackRate;
+            isLongPress = false;
+            player.touchControls?.setBoost(false);
         }
-    });
-    
-    playerElement.addEventListener('touchcancel', function() {
-        if (longPressTimer) { clearTimeout(longPressTimer); longPressTimer = null; }
-        if (isLongPress) { dp.video.playbackRate = originalPlaybackRate; isLongPress = false; }
-    });
-    
-    playerElement.addEventListener('touchmove', function(e) { if (isLongPress) e.preventDefault(); }, { passive: false });
-    
-    dp.video.addEventListener('pause', function() {
-        if (isLongPress) { dp.video.playbackRate = originalPlaybackRate; isLongPress = false; }
-        if (longPressTimer) { clearTimeout(longPressTimer); longPressTimer = null; }
+        touchOrigin = null;
+    };
+    playerElement.addEventListener('player-gesture-start', cancelLongPress);
+
+    const start = e => {
+        cancelLongPress();
+        if (video.paused || video.ended || locked() || e.touches.length !== 1) return;
+        if (surface && !surface.contains(e.target)) return;
+        if (e.target?.closest('button,a,input,select,textarea,dialog,.dplayer-controller')) return;
+        const touch = e.touches[0];
+        touchOrigin = {id:touch.identifier, x:touch.clientX, y:touch.clientY};
+        longPressTimer = setTimeout(() => {
+            longPressTimer = null;
+            if (!touchOrigin || video.paused || locked()) { cancelLongPress(); return; }
+            originalPlaybackRate = video.playbackRate;
+            isLongPress = true;
+            video.playbackRate = 3;
+            if (player.touchControls) player.touchControls.setBoost(true);
+            else player.showFeedback?.('3 倍速');
+        }, 500);
+    };
+    const move = e => {
+        if (!touchOrigin) return;
+        const touch = [...e.touches].find(item => item.identifier === touchOrigin.id);
+        if (locked() || e.touches.length !== 1 || !touch || Math.hypot(touch.clientX - touchOrigin.x, touch.clientY - touchOrigin.y) >= 12) cancelLongPress();
+        else if (isLongPress) e.preventDefault();
+    };
+    // Capture on the ancestor before the sliding surface stops propagation.
+    const end = event => {
+        if (isLongPress && event.cancelable) event.preventDefault();
+        cancelLongPress();
+    };
+    for (const [type, listener] of [['touchstart',start],['touchmove',move],['touchend',end],['touchcancel',end]]) {
+        playerElement.addEventListener(type, listener, {capture:true, passive:type === 'touchstart'});
+    }
+    video.addEventListener('pause', cancelLongPress);
+    video.addEventListener('emptied', cancelLongPress);
+    window.addEventListener('blur', cancelLongPress);
+    const visibility = () => { if (document.hidden) cancelLongPress(); };
+    document.addEventListener('visibilitychange', visibility);
+    player.on('destroy', () => {
+        cancelLongPress();
+        for (const [type, listener] of [['touchstart',start],['touchmove',move],['touchend',end],['touchcancel',end]]) playerElement.removeEventListener(type, listener, true);
+        playerElement.removeEventListener('player-gesture-start', cancelLongPress);
+        video.removeEventListener('pause', cancelLongPress);
+        video.removeEventListener('emptied', cancelLongPress);
+        window.removeEventListener('blur', cancelLongPress);
+        document.removeEventListener('visibilitychange', visibility);
     });
 }
 
-let controlsLocked = false; // This might need to be in player_vars.js if other modules need it
+let controlsLocked = false;
 function toggleControlsLock() {
-    const container = document.getElementById('playerContainer');
     controlsLocked = !controlsLocked;
+    const container = document.getElementById('playerContainer');
     container.classList.toggle('controls-locked', controlsLocked);
-
-    // Desktop lock icon
-    const desktopIcon = document.getElementById('lockIcon');
-    if (desktopIcon) {
-        desktopIcon.innerHTML = controlsLocked
-            ? '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"></path>' // Locked Icon
-            : '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11V7a3 3 0 00-6 0v4m-3 4h12v6H6v-6z"></path>'; // Unlocked Icon
+    const label = controlsLocked ? '解锁控制' : '锁定控制';
+    for (const id of ['lockToggle', 'mobileLockToggle']) {
+        const button = document.getElementById(id);
+        if (!button) continue;
+        button.title = label;
+        button.setAttribute('aria-label', label);
+        button.setAttribute('aria-pressed', String(controlsLocked));
+        button.classList.toggle('active', controlsLocked);
+        const path = button.querySelector('svg path');
+        if (path) path.setAttribute('d', (controlsLocked ? 'M8 10V7a4 4 0 0 1 8 0v3' : 'M8 10V7a4 4 0 0 1 8 0') +
+            ' M6 10h12a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2z M12 14v3');
     }
-
-    // Mobile bottom navigation lock icon and text
-    const mobileIcon = document.getElementById('mobileLockIcon');
-    const mobileText = document.getElementById('mobileLockText');
-    const mobileButton = document.getElementById('mobileLockToggle');
-
-    if (mobileIcon) {
-        mobileIcon.innerHTML = controlsLocked
-            ? '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"></path>' // Locked Icon
-            : '<path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11V7a3 3 0 00-6 0v4m-3 4h12v6H6v-6z"></path>'; // Unlocked Icon
-    }
-    if (mobileText) {
-        mobileText.textContent = controlsLocked ? '解锁' : '锁定';
-    }
-    if (mobileButton) {
-        if (controlsLocked) {
-            mobileButton.classList.add('active');
-        } else {
-            mobileButton.classList.remove('active');
-        }
-    }
+    const text = document.getElementById('mobileLockText');
+    if (text) text.textContent = controlsLocked ? '解锁' : '锁定';
+    dp?.container.dispatchEvent(new Event('player-lock-change'));
 }
