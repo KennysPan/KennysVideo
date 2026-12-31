@@ -10,9 +10,9 @@ KennysVideo 基于 [KeyRotate/LibreTV-App](https://github.com/KeyRotate/LibreTV-
 
 [国内下载（Gitee）](https://gitee.com/kennysPan/kennys-video/releases/latest) · [GitHub 下载](https://github.com/KennysPan/KennysVideo/releases/latest) · [开源来源与许可](#开源来源与许可)
 
-**[1.1.37 更新说明](docs/release-1.1.37.md)** · [历次更新](CHANGELOG.md)
+**[1.1.38 更新说明](docs/release-1.1.38.md)** · [历次更新](CHANGELOG.md)
 
-在「搜索」页，点击或轻触关键词旁的 × 就能单独删除一条搜索记录。其他记录和观看进度都会保留。
+播放时点「画质」即可切换清晰度。多档片源默认随网速调整，最低码率标有「省流量」。首次使用时默认选择所有普通资源，并开启豆瓣推荐。
 
 ## 项目概览
 

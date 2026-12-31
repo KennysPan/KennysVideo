@@ -1,5 +1,11 @@
 // 全局变量
-let selectedAPIs = JSON.parse(localStorage.getItem('selectedAPIs') || '["tyyszy","xiaomaomi","dyttzy", "bfzy", "ruyi"]'); // 默认选中天涯资源、暴风资源和如意资源
+// Seed before rendering the home tab or the source checkboxes. An empty saved list is intentional.
+if (localStorage.getItem('selectedAPIs') === null) {
+    const normalSources = Object.keys(API_SITES).filter(key => !API_SITES[key].adult);
+    localStorage.setItem('selectedAPIs', JSON.stringify(normalSources));
+}
+if (localStorage.getItem('doubanEnabled') === null) localStorage.setItem('doubanEnabled', 'true');
+let selectedAPIs = JSON.parse(localStorage.getItem('selectedAPIs'));
 let customAPIs = JSON.parse(localStorage.getItem('customAPIs') || '[]'); // 存储自定义API列表
 
 // 添加当前播放的集数索引

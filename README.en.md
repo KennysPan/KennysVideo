@@ -12,7 +12,7 @@ This project is maintained by **KennysPan** and is based on [KeyRotate/LibreTV-A
 
 This is English project documentation. The current application interface is primarily in Simplified Chinese.
 
-**[Version 1.1.37](docs/release-1.1.37.md#english)** — Click or tap × beside a recent search to delete just that entry. Your other searches and viewing history stay intact.
+**[Version 1.1.38](docs/release-1.1.38.md#english)** — Choose Quality in the player to switch streams or let the player adapt to your connection. New installations enable all standard sources and Douban recommendations.
 
 ## Overview
 

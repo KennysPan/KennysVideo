@@ -1,5 +1,11 @@
 # 更新记录
 
+## 1.1.38
+
+- [Windows 与 Android 更新说明](docs/release-1.1.38.md) · [GitHub 下载](https://github.com/KennysPan/KennysVideo/releases/tag/v1.1.38) · [Gitee 下载](https://gitee.com/kennysPan/kennys-video/releases/tag/v1.1.38)
+
+- 新增独立画质入口、自动降档和省流量标识。首次使用默认全选普通资源并开启豆瓣推荐。
+
 ## 1.1.37
 
 - [Windows 与 Android 更新说明](docs/release-1.1.37.md) · [GitHub 下载](https://github.com/KennysPan/KennysVideo/releases/tag/v1.1.37) · [Gitee 下载](https://gitee.com/kennysPan/kennys-video/releases/tag/v1.1.37)

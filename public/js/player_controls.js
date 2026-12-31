@@ -1,3 +1,34 @@
+// Keep the original HLS index when presenting higher resolutions first.
+function playbackQualityOptions(levels) {
+    const options = levels.map((level, index) => {
+        const height = level.height || 0;
+        const bitrate = level.bitrate || 0;
+        const rate = bitrate ? Math.round(bitrate / 1000) + ' kbps' : '';
+        const label = height ? height + 'p' : rate || '档位 ' + (index + 1);
+        return {index, height, bitrate, label, rate};
+    });
+    const labels = options.map(option => option.label);
+    for (const item of options) {
+        if (labels.indexOf(item.label) === labels.lastIndexOf(item.label)) continue;
+        const distinctRate = item.height && item.rate && !options.some(other =>
+            other !== item && other.height === item.height && other.rate === item.rate);
+        item.label += distinctRate ? ' · ' + item.rate : ' · ' + (item.index + 1);
+    }
+    if (options.length > 1 && options.every(item => item.bitrate > 0)) {
+        const lowest = Math.min(...options.map(item => item.bitrate));
+        if (options.some(item => item.bitrate > lowest)) {
+            for (const item of options) if (item.bitrate === lowest) item.label += ' · 省流量';
+        }
+    }
+    return options.sort((a, b) => b.height - a.height || b.bitrate - a.bitrate);
+}
+
+function selectPlaybackQuality(hls, index) {
+    if (!hls || hls !== currentHls || (index !== -1 && !hls.levels[index])) return;
+    // Let hls.js switch at the next fragment boundary. -1 restores adaptive streaming.
+    if (hls.manualLevel !== index) hls.nextLevel = index;
+}
+
 // Both interfaces share playback preferences and episode selection.
 function setupPlayerControls(player) {
     const root = player.container;
@@ -74,6 +105,55 @@ function setupPlayerControls(player) {
         row.append(input);
         content.append(row);
     }
+    function refreshQuality() {
+        const status = content.querySelector('.playback-quality-status');
+        if (!status) return;
+        const hls = currentHls;
+        const levels = hls?.levels || [];
+        const group = content.querySelector('.playback-quality');
+        const height = video.videoHeight || levels[hls?.currentLevel]?.height || (levels.length === 1 && levels[0].height);
+        const resolution = height ? height + 'p' : '';
+        const multi = levels.length > 1;
+        const selected = multi ? hls.manualLevel : -1;
+        if (!multi) {
+            status.textContent = !height && !video.readyState ? '正在读取画质…' :
+                [resolution, '当前片源不支持切换'].filter(Boolean).join(' · ');
+        } else {
+            status.textContent = [resolution && '当前 ' + resolution, selected === -1 ? '自动随网速调整' : '已手动选档'].filter(Boolean).join(' · ');
+        }
+        const options = multi ? playbackQualityOptions(levels) : [];
+        const key = JSON.stringify(options);
+        if (group.dataset.options !== key) {
+            group.dataset.options = key;
+            group.replaceChildren();
+            if (multi) {
+                options.unshift({index:-1, label:'自动'});
+                for (const {index, label} of options) {
+                    choice(group, label, selected === index, () => {
+                        selectPlaybackQuality(hls, index);
+                        refreshQuality();
+                    });
+                    group.lastElementChild.dataset.level = String(index);
+                }
+            }
+        }
+        for (const button of group.children) {
+            button.setAttribute('aria-pressed', String(Number(button.dataset.level) === selected));
+        }
+    }
+    for (const event of ['player-quality-change', 'loadedmetadata', 'resize']) {
+        video.addEventListener(event, () => { if (panel.open) refreshQuality(); });
+    }
+    function showQuality() {
+        const status = document.createElement('div');
+        status.className = 'playback-quality-status';
+        status.setAttribute('role', 'status');
+        content.append(status);
+        const quality = grid('playback-quality');
+        quality.setAttribute('role', 'group');
+        quality.setAttribute('aria-label', '画质');
+        refreshQuality();
+    }
     function showDisplaySettings() {
         const group = grid('playback-modes');
         const adjust = document.createElement('label');
@@ -148,7 +228,7 @@ function setupPlayerControls(player) {
         root.dispatchEvent(new Event('player-gesture-start'));
         content.replaceChildren();
         const titles = {speed:'播放速度', episodes:'选集 · 共 ' + currentEpisodes.length + ' 集',
-            display:'播放设置', help:android ? '手势说明' : '快捷键'};
+            quality:'画质', display:'播放设置', help:android ? '手势说明' : '快捷键'};
         panel.querySelector('h3').textContent = titles[kind];
         if (kind === 'speed') {
             const group = grid('playback-speeds');
@@ -168,7 +248,8 @@ function setupPlayerControls(player) {
                     playEpisode(index);
                 });
             });
-        } else if (kind === 'display') showDisplaySettings();
+        } else if (kind === 'quality') showQuality();
+        else if (kind === 'display') showDisplaySettings();
         else showInstructions();
         if (!panel.open) panel.showModal();
         content.scrollTop = 0;
@@ -180,10 +261,11 @@ function setupPlayerControls(player) {
     if (android) setupTouchControls(player);
     else {
         const toolbar = root.querySelector('.dplayer-icons-right');
-        for (const [kind, text] of [['episodes','选集'], ['display','画面']]) {
+        for (const [kind, text] of [['episodes','选集'], ['display','画面'], ['quality','画质']]) {
             if (kind === 'episodes' && currentEpisodes.length < 2) continue;
             const button = document.createElement('button');
             button.className = 'player-desktop-action';
+            button.dataset.action = kind;
             button.textContent = text;
             button.addEventListener('click', () => player.openPanel(kind));
             toolbar?.prepend(button);
@@ -218,6 +300,7 @@ function setupTouchControls(player) {
         '<div class="touch-top">' +
             '<button data-action="back" aria-label="退出全屏">' + playerIcon('back') + '</button>' +
             '<span class="touch-title"></span>' +
+            '<button data-action="quality">画质</button>' +
             '<button data-action="display" aria-label="播放设置">' + playerIcon('settings') + '</button>' +
         '</div>' +
         '<button class="touch-lock" data-action="lock"></button>' +

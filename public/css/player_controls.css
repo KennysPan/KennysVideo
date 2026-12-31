@@ -126,7 +126,7 @@
 }
 #player .player-desktop-action:hover { color:var(--primary-light); }
 @media(max-width:580px) {
-    #player .player-desktop-action { display:none; }
+    #player .player-desktop-action:not([data-action="quality"]) { display:none; }
 }
 
 /* Only actionable controls intercept touches. The surface remains swipeable
@@ -327,6 +327,11 @@
 }
 .playback-choices button[aria-pressed="true"] {
     background:var(--action-start);
+.playback-quality-status { font-size:13px; color:var(--primary-light); }
+.playback-quality:not(:empty) {
+    margin-top:10px;
+    grid-template-columns:repeat(auto-fit,minmax(min(100%,118px),1fr));
+}
     border-color:var(--primary-color);
     color:white;
     font-weight:650;

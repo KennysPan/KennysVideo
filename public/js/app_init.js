@@ -62,21 +62,12 @@ function initializeApp() {
     // 渲染搜索历史
     if (typeof renderSearchHistory === 'function') renderSearchHistory(); else console.warn("renderSearchHistory not found, assuming it's in another module like ui.js or history.js");
     
-    // 设置默认API选择（如果是第一次加载）
+    // 首次启动的过滤设置
     if (!localStorage.getItem('hasInitializedDefaults')) {
-        // 仅选择天涯资源、暴风资源和如意资源
-        selectedAPIs = ["tyyszy","xiaomaomi", "bfzy","dyttzy", "ruyi"];
-        localStorage.setItem('selectedAPIs', JSON.stringify(selectedAPIs));
-        
         // 默认选中过滤开关
         localStorage.setItem('yellowFilterEnabled', 'true');
         localStorage.setItem(PLAYER_CONFIG.adFilteringStorage, 'true'); // Assuming PLAYER_CONFIG is global or defined elsewhere
         
-        // 默认启用豆瓣功能
-        localStorage.setItem('doubanEnabled', 'true');
-        // 默认关闭新旧豆瓣API模式（即使用旧API）
-        localStorage.setItem('doubanApiMode', 'true');
-
         // 标记已初始化默认值
         localStorage.setItem('hasInitializedDefaults', 'true');
     }

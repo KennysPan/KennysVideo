@@ -41,11 +41,20 @@ function attachHls(video) {
         fragLoadingTimeOut: 15000, manifestLoadingTimeOut: 10000, levelLoadingTimeOut: 10000,
         fragLoadingRetryDelay: 1000, manifestLoadingMaxRetry: 1, manifestLoadingRetryDelay: 1000,
         levelLoadingMaxRetry: 2, levelLoadingRetryDelay: 1000, startLevel: -1,
-        abrEwmaDefaultEstimate: 500000, abrBandWidthFactor: 0.95, abrBandWidthUpFactor: 0.7,
+        // Keep bandwidth in reserve on slow links and require more headroom to upgrade.
+        abrEwmaDefaultEstimate: 500000, abrBandWidthFactor: 0.8, abrBandWidthUpFactor: 0.6,
         abrMaxWithRealBitrate: true, stretchShortVideoTrack: true, appendErrorMaxRetry: 5,
         liveSyncDurationCount: 3, liveDurationInfinity: false
     };
     const hls = currentHls = new Hls(hlsConfig);
+    const notifyQuality = () => {
+        if (generation === playbackLoadGeneration && hls === currentHls) {
+            video.dispatchEvent(new Event('player-quality-change'));
+        }
+    };
+    hls.on(Hls.Events.MANIFEST_PARSED, notifyQuality);
+    hls.on(Hls.Events.LEVELS_UPDATED, notifyQuality);
+    hls.on(Hls.Events.LEVEL_SWITCHED, notifyQuality);
     let recoveredMedia = false;
     let recoveredNetwork = false;
     hls.on(Hls.Events.ERROR, (_, error) => {
@@ -95,9 +104,6 @@ function createPlayer(source) {
         if (readyGeneration !== playbackLoadGeneration || video.readyState < 1) return;
         if (mediaReady) return;
         mediaReady = true;
-        if (currentEpisodes.length === 1 && video.videoWidth && video.videoHeight) {
-            document.getElementById('singleVideoSize').textContent = video.videoWidth + ' × ' + video.videoHeight;
-        }
         lastSave = Date.now();
         const position = readSavedPosition(video.duration);
         if (position > 0) {
@@ -120,6 +126,13 @@ function createPlayer(source) {
         lastSave = Date.now();
         saveCurrentProgress();
     });
+    const updateVideoSize = () => {
+        if (currentEpisodes.length === 1 && video.videoWidth && video.videoHeight) {
+            document.getElementById('singleVideoSize').textContent = video.videoWidth + ' × ' + video.videoHeight;
+        }
+    };
+    video.addEventListener('loadedmetadata', updateVideoSize);
+    video.addEventListener('resize', updateVideoSize);
     player.on('ended', () => {
         if (!mediaReady || videoHasEnded || player.setting.loop || video.loop || !video.ended) return;
         videoHasEnded = true;
